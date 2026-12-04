@@ -1,0 +1,140 @@
+import * as XLSX from 'xlsx';
+import type { ParsedDraw } from './importer';
+
+export type FileKind = 'csv' | 'xlsx' | 'pdf';
+
+export function detectFileKind(file: File): FileKind | null {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.csv') || name.endsWith('.txt')) return 'csv';
+  if (name.endsWith('.xlsx') || name.endsWith('.xls')) return 'xlsx';
+  if (name.endsWith('.pdf')) return 'pdf';
+  return null;
+}
+
+export interface ExtractResult {
+  rows: Record<string, unknown>[];
+  warnings: string[];
+}
+
+export async function extractRows(file: File, kind: FileKind): Promise<ExtractResult> {
+  if (kind === 'csv') return extractCsv(await file.text());
+  if (kind === 'xlsx') return await extractXlsx(file);
+  return await extractPdf(file);
+}
+
+function extractCsv(text: string): ExtractResult {
+  const warnings: string[] = [];
+  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length === 0) return { rows: [], warnings: ['File is empty'] };
+
+  const delimiter = lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',';
+  const headers = lines[0].split(delimiter).map((h) => h.trim().replace(/^"|"$/g, ''));
+  const rows: Record<string, unknown>[] = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const cells = lines[i].split(delimiter).map((c) => c.trim().replace(/^"|"$/g, ''));
+    const row: Record<string, unknown> = {};
+    headers.forEach((h, idx) => {
+      row[h] = cells[idx] ?? '';
+    });
+    rows.push(row);
+  }
+  if (delimiter === ';') warnings.push('Semicolon delimiter detected.');
+  return { rows, warnings };
+}
+
+async function extractXlsx(file: File): Promise<ExtractResult> {
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: 'array' });
+  const rows: Record<string, unknown>[] = [];
+  const warnings: string[] = [];
+  for (const sheetName of wb.SheetNames) {
+    const sheet = wb.Sheets[sheetName];
+    const json = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+    if (json.length > 0) {
+      warnings.push(`Sheet "${sheetName}": ${json.length} rows.`);
+      rows.push(...json);
+    }
+  }
+  if (rows.length === 0) warnings.push('No data rows found in workbook.');
+  return { rows, warnings };
+}
+
+/** Minimal PDF text extraction: pull text items per page, then parse lines
+ *  containing a draw id followed by six numbers. pdfjs is loaded from CDN
+ *  because it needs a worker; we use the legacy build without worker. */
+async function extractPdf(file: File): Promise<ExtractResult> {
+  const pdfjs = await import('pdfjs-dist');
+  pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.117/build/pdf.worker.min.mjs';
+
+  const buf = await file.arrayBuffer();
+  const doc = await pdfjs.getDocument({ data: buf }).promise;
+  const rows: Record<string, unknown>[] = [];
+  const warnings: string[] = [];
+
+  for (let p = 1; p <= doc.numPages; p++) {
+    const page = await doc.getPage(p);
+    const content = await page.getTextContent();
+    const lineMap = new Map<number, { x: number; str: string }[]>();
+    for (const item of content.items) {
+      if (!('str' in item) || !item.str.trim()) continue;
+      const tr = item.transform as number[];
+      const y = Math.round(tr[5]);
+      const arr = lineMap.get(y) ?? [];
+      arr.push({ x: tr[4], str: item.str });
+      lineMap.set(y, arr);
+    }
+    const lines = [...lineMap.values()]
+      .map((parts) => parts.sort((a, b) => a.x - b.x).map((s) => s.str).join(' ').trim())
+      .filter(Boolean);
+
+    for (const line of lines) {
+      const m = line.match(/(\d{4,12})[^0-9]{0,40}((?:\d{1,2}[^\d]{1,4}){5,7}\d{1,2})/);
+      if (m) {
+        const balls = m[2].match(/\d{1,2}/g)?.map(Number).filter((n) => n >= 1 && n <= 49).slice(0, 6) ?? [];
+        if (balls.length === 6) {
+          rows.push({ id: m[1], dr: balls.join(',') });
+        }
+      }
+    }
+  }
+  if (rows.length === 0) {
+    warnings.push('No draw-like rows (ID followed by 6 numbers) were found in the PDF.');
+  }
+  return { rows, warnings };
+}
+
+export function feedRowToParsed(row: {
+  id: string;
+  dr?: string;
+  numbers?: number[];
+  timestamp?: string | null;
+}): ParsedDraw | null {
+  const balls = Array.isArray(row.numbers)
+    ? row.numbers.map(Number).filter((n) => n >= 1 && n <= 49).slice(0, 6)
+    : String(row.dr ?? '').split(',').map((s) => parseInt(s, 10)).filter((n) => n >= 1 && n <= 49).slice(0, 6);
+  if (!/^\d{4,12}$/.test(String(row.id)) || balls.length !== 6) return null;
+  const t = { red: 0, green: 0, blue: 0 };
+  for (const n of balls) {
+    if (n === 49) continue;
+    if (n % 3 === 1) t.red += 1;
+    else if (n % 3 === 2) t.blue += 1;
+    else t.green += 1;
+  }
+  const max = Math.max(t.red, t.green, t.blue);
+  const winners = [
+    t.red === max && t.red > 0 ? 'red' : null,
+    t.green === max && t.green > 0 ? 'green' : null,
+    t.blue === max && t.blue > 0 ? 'blue' : null,
+  ].filter(Boolean);
+  return {
+    draw_id: String(row.id),
+    draw_time: row.timestamp ? new Date(row.timestamp).toISOString() : null,
+    balls,
+    red_count: t.red,
+    green_count: t.green,
+    blue_count: t.blue,
+    total: balls.reduce((a, b) => a + b, 0),
+    win_colour: winners.length === 1 ? (winners[0] as 'red' | 'green' | 'blue') : 'draw',
+  };
+}
