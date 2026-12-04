@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import type { ParsedDraw } from './importer';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 export type FileKind = 'csv' | 'xlsx' | 'pdf';
 
@@ -16,10 +17,22 @@ export interface ExtractResult {
   warnings: string[];
 }
 
-export async function extractRows(file: File, kind: FileKind): Promise<ExtractResult> {
-  if (kind === 'csv') return extractCsv(await file.text());
-  if (kind === 'xlsx') return await extractXlsx(file);
-  return await extractPdf(file);
+export type ExtractProgress = (message: string) => void;
+
+export async function extractRows(
+  file: File,
+  kind: FileKind,
+  onProgress?: ExtractProgress,
+): Promise<ExtractResult> {
+  if (kind === 'csv') {
+    onProgress?.('Reading CSV file…');
+    return extractCsv(await file.text());
+  }
+  if (kind === 'xlsx') {
+    onProgress?.('Reading Excel workbook…');
+    return await extractXlsx(file);
+  }
+  return await extractPdf(file, onProgress);
 }
 
 function extractCsv(text: string): ExtractResult {
@@ -60,19 +73,24 @@ async function extractXlsx(file: File): Promise<ExtractResult> {
   return { rows, warnings };
 }
 
-/** Minimal PDF text extraction: pull text items per page, then parse lines
- *  containing a draw id followed by six numbers. pdfjs is loaded from CDN
- *  because it needs a worker; we use the legacy build without worker. */
-async function extractPdf(file: File): Promise<ExtractResult> {
+/**
+ * Extract text from PDF reports using the worker bundled with this app.
+ * Keeping the worker version matched to pdfjs-dist avoids the old CDN
+ * version mismatch and removes an external network dependency.
+ */
+async function extractPdf(file: File, onProgress?: ExtractProgress): Promise<ExtractResult> {
+  onProgress?.('Loading PDF reader…');
   const pdfjs = await import('pdfjs-dist');
-  pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.117/build/pdf.worker.min.mjs';
+  pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+  onProgress?.('Opening PDF…');
   const buf = await file.arrayBuffer();
   const doc = await pdfjs.getDocument({ data: buf }).promise;
   const rows: Record<string, unknown>[] = [];
   const warnings: string[] = [];
 
   for (let p = 1; p <= doc.numPages; p++) {
+    onProgress?.(`Reading PDF page ${p} of ${doc.numPages}…`);
     const page = await doc.getPage(p);
     const content = await page.getTextContent();
     const lineMap = new Map<number, { x: number; str: string }[]>();
@@ -92,15 +110,17 @@ async function extractPdf(file: File): Promise<ExtractResult> {
       const m = line.match(/(\d{4,12})[^0-9]{0,40}((?:\d{1,2}[^\d]{1,4}){5,7}\d{1,2})/);
       if (m) {
         const balls = m[2].match(/\d{1,2}/g)?.map(Number).filter((n) => n >= 1 && n <= 49).slice(0, 6) ?? [];
-        if (balls.length === 6) {
-          rows.push({ id: m[1], dr: balls.join(',') });
-        }
+        if (balls.length === 6) rows.push({ id: m[1], dr: balls.join(',') });
       }
     }
+    page.cleanup();
   }
+
   if (rows.length === 0) {
-    warnings.push('No draw-like rows (ID followed by 6 numbers) were found in the PDF.');
+    warnings.push('No draw-like rows (ID followed by 6 numbers) were found in the PDF. This may be a scanned/image-only PDF; use CSV or Excel if available.');
   }
+  onProgress?.(`Finished reading ${doc.numPages} PDF page(s). Validating ${rows.length} extracted draw rows…`);
+  await doc.destroy();
   return { rows, warnings };
 }
 
