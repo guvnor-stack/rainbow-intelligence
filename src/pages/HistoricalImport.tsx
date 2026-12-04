@@ -131,7 +131,7 @@ export default function HistoricalImport() {
         blue_count: r.parsed!.blue_count,
         total: r.parsed!.total,
         origin: 'imported',
-        source: 'live',
+        source: 'demo', // Historical imports are not live-feed records; origin carries the imported classification.
         verified: true,
         verified_at: new Date().toISOString(),
         import_job_id: job.id,
