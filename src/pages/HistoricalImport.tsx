@@ -55,11 +55,11 @@ function downloadParsedCsv(rows: AuditRow[], sourceName: string) {
     if (!row.parsed || row.parsed.balls.length !== 6) continue;
     lines.push([row.parsed.draw_id, ...row.parsed.balls].map(escapeCell).join(','));
   }
-  const blob = new Blob(['\\uFEFF', lines.join('\\r\\n')], { type: 'text/csv;charset=utf-8;' });
+  const blob = new Blob(['\uFEFF', lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = sourceName.replace(/\\.pdf$/i, '') + '_converted.csv';
+  anchor.download = sourceName.replace(/\.pdf$/i, '') + '_converted.csv';
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
@@ -317,7 +317,7 @@ export default function HistoricalImport() {
           ) : (
             <div className="mt-5 flex flex-wrap gap-3">
               {file && detectFileKind(file) === 'pdf' && (
-                <button className="btn-ghost" onClick={() => downloadParsedCsv(audit.rows, file.name)} disabled={audit.summary.valid === 0}>
+                <button className="btn-ghost" onClick={() => downloadParsedCsv(audit.rows, file.name)} disabled={!audit.rows.some((row) => row.parsed?.balls.length === 6)}>
                   <FileSpreadsheet className="h-4 w-4" /> Download converted CSV
                 </button>
               )}
