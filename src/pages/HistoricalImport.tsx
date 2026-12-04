@@ -155,7 +155,8 @@ export default function HistoricalImport() {
         blue_count: r.parsed!.blue_count,
         total: r.parsed!.total,
         origin: 'imported',
-        source: 'demo', // Historical imports are not live-feed records; origin carries the imported classification.
+        source: 'live', // KuroSoft is the source; origin='imported' keeps historical imports separate from newly collected live draws.
+        source_url: 'https://kurosofthub.com/',
         verified: true,
         verified_at: new Date().toISOString(),
         import_job_id: job.id,
