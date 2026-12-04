@@ -120,7 +120,6 @@ async function extractPdf(file: File, onProgress?: ExtractProgress): Promise<Ext
     warnings.push('No draw-like rows (ID followed by 6 numbers) were found in the PDF. This may be a scanned/image-only PDF; use CSV or Excel if available.');
   }
   onProgress?.(`Finished reading ${doc.numPages} PDF page(s). Validating ${rows.length} extracted draw rows…`);
-  await doc.destroy();
   return { rows, warnings };
 }
 
