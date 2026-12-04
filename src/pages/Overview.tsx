@@ -70,6 +70,19 @@ export default function Overview() {
         }
       />
 
+      <section className="card mb-5 border border-blue-500/20 p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="font-display text-sm font-semibold text-white">Latest development updates</h2>
+          <span className="rounded-full bg-blue-500/10 px-2 py-1 text-[10px] font-semibold text-blue-300">KuroSoft source</span>
+        </div>
+        <div className="space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-3"><span className="text-slate-300">KuroSoft as the only draw source</span><span className="text-emerald-400">Set</span></div>
+          <div className="flex items-center justify-between gap-3"><span className="text-slate-300">Imported vs live vs demo labels</span><span className="text-emerald-400">Updated</span></div>
+          <div className="flex items-center justify-between gap-3"><span className="text-slate-300">Historical data validation</span><span className="text-amber-400">In progress</span></div>
+          <div className="flex items-center justify-between gap-3"><span className="text-slate-300">Automatic KuroSoft live sync</span><span className="text-amber-400">Not verified</span></div>
+        </div>
+      </section>
+
       <div className="mb-5">
         <SourceNotice />
       </div>
