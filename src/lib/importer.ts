@@ -78,23 +78,30 @@ function buildParsed(drawId: string, balls: number[], drawTime: string | null): 
   };
 }
 
-/** Accepts "21,44,16,34,23,19" or [21,44,...] and returns up to 6 valid balls. */
-function extractBalls(raw: unknown): number[] {
-  let arr: unknown[] = [];
-  if (Array.isArray(raw)) arr = raw;
-  else if (typeof raw === 'string') arr = raw.split(/[,\s;|]+/);
-  else if (raw && typeof raw === 'object' && 'dr' in (raw as Record<string, unknown>)) {
-    arr = String((raw as Record<string, unknown>).dr ?? '').split(',');
+/** Accepts a combined numbers field or six separate ball columns. */
+function parseBall(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value >= 1 && value <= 49 ? value : null;
   }
-  return arr
-    .map((v) => parseInt(String(v).trim(), 10))
-    .filter((n) => Number.isFinite(n) && n >= 1 && n <= 49)
-    .slice(0, BALLS_PER_DRAW);
+  const text = String(value ?? '').trim();
+  if (!/^\d{1,2}$/.test(text)) return null;
+  const n = Number(text);
+  return n >= 1 && n <= 49 ? n : null;
+}
+
+function extractBalls(raw: unknown): number[] {
+  let values: unknown[] = [];
+  if (Array.isArray(raw)) values = raw;
+  else if (typeof raw === 'string') values = raw.split(/[ ,;|\s]+/).filter(Boolean);
+  else if (raw && typeof raw === 'object' && 'dr' in (raw as Record<string, unknown>)) {
+    values = String((raw as Record<string, unknown>).dr ?? '').split(/[ ,;|\s]+/).filter(Boolean);
+  }
+  return values.map(parseBall).filter((n): n is number => n !== null).slice(0, BALLS_PER_DRAW);
 }
 
 function pick(obj: Record<string, unknown>, keys: string[]): unknown {
   for (const k of keys) {
-    if (obj[k] !== undefined && obj[k] !== null && obj[k] !== '') return obj[k];
+    if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '') return obj[k];
   }
   return undefined;
 }
@@ -105,20 +112,38 @@ const TIME_KEYS = ['timestamp', 'draw_time', 'date', 'datetime', 'draw_date', 't
 
 function rowToParsed(row: Record<string, unknown>): { parsed: ParsedDraw | null; issues: string[] } {
   const lower: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(row)) lower[k.toLowerCase().trim()] = v;
+  for (const [k, v] of Object.entries(row)) {
+    const key = k.toLowerCase().trim().replace(/\s+/g, ' ');
+    lower[key] = v;
+  }
 
   const idRaw = pick(lower, ID_KEYS);
   const ballsRaw = pick(lower, BALL_KEYS);
   const timeRaw = pick(lower, TIME_KEYS);
 
+  const separateBallValues = Array.from({ length: BALLS_PER_DRAW }, (_, index) => {
+    const n = index + 1;
+    return pick(lower, [`ball_${n}`, `ball ${n}`, `ball${n}`, `ball-${n}`]);
+  });
+  const hasAnySeparateBall = separateBallValues.some((value) => value !== undefined);
+  const hasAllSeparateBalls = separateBallValues.every((value) => value !== undefined);
+
   const issues: string[] = [];
   if (idRaw === undefined) issues.push('Missing draw ID');
-  if (ballsRaw === undefined) issues.push('Missing drawn numbers');
+  if (ballsRaw === undefined && !hasAnySeparateBall) issues.push('Missing drawn numbers');
+  if (hasAnySeparateBall && !hasAllSeparateBalls) {
+    issues.push('Incomplete separate ball columns — expected ball_1 through ball_6');
+  }
 
   const id = idRaw === undefined ? '' : String(idRaw).trim();
-  const balls = ballsRaw === undefined ? [] : extractBalls(ballsRaw);
+  const balls = ballsRaw !== undefined
+    ? extractBalls(ballsRaw)
+    : hasAllSeparateBalls
+      ? separateBallValues.map(parseBall).filter((n): n is number => n !== null)
+      : [];
+
   if (idRaw !== undefined && !isValidDrawId(id)) issues.push(`Unrecognised draw ID format: "${id}"`);
-  if (ballsRaw !== undefined && balls.length !== BALLS_PER_DRAW) {
+  if ((ballsRaw !== undefined || hasAllSeparateBalls) && balls.length !== BALLS_PER_DRAW) {
     issues.push(`Expected 6 valid balls (1-49), got ${balls.length}`);
   }
 
@@ -131,9 +156,13 @@ function rowToParsed(row: Record<string, unknown>): { parsed: ParsedDraw | null;
     issues.push('No timestamp column found — draw time will be blank');
   }
 
-  const parsed = issues.every((i) => !i.startsWith('Missing') && !i.startsWith('Expected') && !i.startsWith('Unrecognised'))
-    ? buildParsed(id, balls, drawTime)
-    : null;
+  const blockingIssue = issues.some((issue) =>
+    issue.startsWith('Missing') ||
+    issue.startsWith('Incomplete') ||
+    issue.startsWith('Expected') ||
+    issue.startsWith('Unrecognised')
+  );
+  const parsed = !blockingIssue ? buildParsed(id, balls, drawTime) : null;
   if (parsed === null && issues.length === 0) issues.push('Record failed validation');
 
   return { parsed, issues };
