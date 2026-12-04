@@ -14,7 +14,7 @@ import { auditRows, type AuditRow, type ImportAudit } from '@/lib/importer';
 import { detectFileKind, extractRows, type FileKind } from '@/lib/fileExtract';
 import type { Draw } from '@/lib/types';
 import { COLOUR_HEX } from '@/lib/analytics';
-import { EmptyState, PageHeader } from '@/components/ui';
+import { PageHeader } from '@/components/ui';
 
 type Phase = 'idle' | 'reading' | 'preview' | 'saving' | 'done' | 'error';
 
