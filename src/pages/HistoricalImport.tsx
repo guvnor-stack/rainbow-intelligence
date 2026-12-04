@@ -44,6 +44,28 @@ function Balls({ balls }: { balls: number[] }) {
   );
 }
 
+function downloadParsedCsv(rows: AuditRow[], sourceName: string) {
+  const headers = ['draw_id', 'ball_1', 'ball_2', 'ball_3', 'ball_4', 'ball_5', 'ball_6'];
+  const escapeCell = (value: string | number) => {
+    const text = String(value);
+    return /[",\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+  };
+  const lines = [headers.join(',')];
+  for (const row of rows) {
+    if (!row.parsed || row.parsed.balls.length !== 6) continue;
+    lines.push([row.parsed.draw_id, ...row.parsed.balls].map(escapeCell).join(','));
+  }
+  const blob = new Blob(['\\uFEFF', lines.join('\\r\\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = sourceName.replace(/\\.pdf$/i, '') + '_converted.csv';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 export default function HistoricalImport() {
   const { draws, reload: reloadDraws } = useDraws(1000);
   const { jobs, reload: reloadJobs } = useImportJobs();
@@ -294,6 +316,11 @@ export default function HistoricalImport() {
             </div>
           ) : (
             <div className="mt-5 flex flex-wrap gap-3">
+              {file && detectFileKind(file) === 'pdf' && (
+                <button className="btn-ghost" onClick={() => downloadParsedCsv(audit.rows, file.name)} disabled={audit.summary.valid === 0}>
+                  <FileSpreadsheet className="h-4 w-4" /> Download converted CSV
+                </button>
+              )}
               <button className="btn-primary" onClick={confirmImport} disabled={phase === 'saving' || audit.summary.valid === 0}>
                 {phase === 'saving' ? 'Importing...' : `Confirm import of ${audit.summary.valid} new draws`}
               </button>
