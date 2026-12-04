@@ -75,6 +75,7 @@ export default function HistoricalImport() {
   const [audit, setAudit] = useState<ImportAudit | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [readProgress, setReadProgress] = useState('Preparing file…');
   const [filter, setFilter] = useState<'all' | AuditRow['rowStatus']>('all');
 
   const existingMap = new Map<string, { balls: number[]; red: number; green: number; blue: number }>();
@@ -100,8 +101,9 @@ export default function HistoricalImport() {
       setFile(f);
       setErrorMsg(null);
       setPhase('reading');
+      setReadProgress('Preparing file…');
       try {
-        const { rows, warnings } = await extractRows(f, kind as FileKind);
+        const { rows, warnings } = await extractRows(f, kind as FileKind, setReadProgress);
         setWarnings(warnings);
         const result = auditRows(rows, existingMap);
         setAudit(result);
@@ -258,7 +260,7 @@ export default function HistoricalImport() {
         </div>
       )}
 
-      {phase === 'reading' && <EmptyState message="Reading and validating file..." />}
+      {phase === 'reading' && <div className="card mt-4 p-5 text-center"><p className="text-sm font-semibold text-white">{readProgress}</p><p className="mt-2 text-xs text-slate-400">{file?.name} · {file ? (file.size / 1048576).toFixed(2) : '0'} MB</p><button className="btn-ghost mt-3" onClick={reset}>Cancel</button></div>}
 
       {(phase === 'preview' || phase === 'saving' || phase === 'done' || phase === 'error') && audit && (
         <>
