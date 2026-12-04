@@ -14,7 +14,7 @@ import { auditRows, type AuditRow, type ImportAudit } from '@/lib/importer';
 import { detectFileKind, extractRows, type FileKind } from '@/lib/fileExtract';
 import type { Draw } from '@/lib/types';
 import { COLOUR_HEX } from '@/lib/analytics';
-import { EmptyState, PageHeader } from '@/components/ui';
+import { PageHeader } from '@/components/ui';
 
 type Phase = 'idle' | 'reading' | 'preview' | 'saving' | 'done' | 'error';
 
@@ -44,6 +44,28 @@ function Balls({ balls }: { balls: number[] }) {
   );
 }
 
+function downloadParsedCsv(rows: AuditRow[], sourceName: string) {
+  const headers = ['draw_id', 'ball_1', 'ball_2', 'ball_3', 'ball_4', 'ball_5', 'ball_6'];
+  const escapeCell = (value: string | number) => {
+    const text = String(value);
+    return /[",\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+  };
+  const lines = [headers.join(',')];
+  for (const row of rows) {
+    if (!row.parsed || row.parsed.balls.length !== 6) continue;
+    lines.push([row.parsed.draw_id, ...row.parsed.balls].map(escapeCell).join(','));
+  }
+  const blob = new Blob(['\uFEFF', lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = sourceName.replace(/\.pdf$/i, '') + '_converted.csv';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 export default function HistoricalImport() {
   const { draws, reload: reloadDraws } = useDraws(1000);
   const { jobs, reload: reloadJobs } = useImportJobs();
@@ -53,6 +75,7 @@ export default function HistoricalImport() {
   const [audit, setAudit] = useState<ImportAudit | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [readProgress, setReadProgress] = useState('Preparing file…');
   const [filter, setFilter] = useState<'all' | AuditRow['rowStatus']>('all');
 
   const existingMap = new Map<string, { balls: number[]; red: number; green: number; blue: number }>();
@@ -78,8 +101,9 @@ export default function HistoricalImport() {
       setFile(f);
       setErrorMsg(null);
       setPhase('reading');
+      setReadProgress('Preparing file…');
       try {
-        const { rows, warnings } = await extractRows(f, kind as FileKind);
+        const { rows, warnings } = await extractRows(f, kind as FileKind, setReadProgress);
         setWarnings(warnings);
         const result = auditRows(rows, existingMap);
         setAudit(result);
@@ -131,7 +155,8 @@ export default function HistoricalImport() {
         blue_count: r.parsed!.blue_count,
         total: r.parsed!.total,
         origin: 'imported',
-        source: 'live',
+        source: 'live', // KuroSoft is the source; origin='imported' keeps historical imports separate from newly collected live draws.
+        source_url: 'https://kurosofthub.com/',
         verified: true,
         verified_at: new Date().toISOString(),
         import_job_id: job.id,
@@ -236,7 +261,7 @@ export default function HistoricalImport() {
         </div>
       )}
 
-      {phase === 'reading' && <EmptyState message="Reading and validating file..." />}
+      {phase === 'reading' && <div className="card mt-4 p-5 text-center"><p className="text-sm font-semibold text-white">{readProgress}</p><p className="mt-2 text-xs text-slate-400">{file?.name} · {file ? (file.size / 1048576).toFixed(2) : '0'} MB</p><button className="btn-ghost mt-3" onClick={reset}>Cancel</button></div>}
 
       {(phase === 'preview' || phase === 'saving' || phase === 'done' || phase === 'error') && audit && (
         <>
@@ -294,6 +319,11 @@ export default function HistoricalImport() {
             </div>
           ) : (
             <div className="mt-5 flex flex-wrap gap-3">
+              {file && detectFileKind(file) === 'pdf' && (
+                <button className="btn-ghost" onClick={() => downloadParsedCsv(audit.rows, file.name)} disabled={!audit.rows.some((row) => row.parsed?.balls.length === 6)}>
+                  <FileSpreadsheet className="h-4 w-4" /> Download converted CSV
+                </button>
+              )}
               <button className="btn-primary" onClick={confirmImport} disabled={phase === 'saving' || audit.summary.valid === 0}>
                 {phase === 'saving' ? 'Importing...' : `Confirm import of ${audit.summary.valid} new draws`}
               </button>

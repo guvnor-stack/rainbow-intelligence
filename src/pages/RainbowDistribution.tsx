@@ -79,7 +79,7 @@ export default function RainbowDistribution() {
           <h2 className="mb-3 font-display text-sm font-semibold text-white">Number parity</h2>
           <div className="grid grid-cols-2 gap-3">
             {(['Even', 'Odd'] as const).map((label, i) => {
-              const cnt = draws.filter((d) => d.number % 2 === (i === 0 ? 0 : 1)).length;
+              const cnt = draws.filter((d) => d.number !== null && d.number % 2 === (i === 0 ? 0 : 1)).length;
               return (
                 <div key={label} className="rounded-xl border border-ink-700/60 bg-ink-850 p-3">
                   <p className="text-[11px] text-slate-500">{label}</p>

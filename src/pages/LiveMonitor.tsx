@@ -134,7 +134,7 @@ export default function LiveMonitor() {
           </h2>
           <div className="space-y-2 text-sm">
             {[
-              { label: 'Imported historical', n: imported.length, badge: <LiveBadge label="Verified" /> },
+              { label: 'Imported historical', n: imported.length, badge: <LiveBadge label="Imported" /> },
               { label: 'Newly collected live', n: live.length, badge: <LiveBadge label="Live" /> },
               { label: 'Simulated demo', n: demo.length, badge: <DemoBadge label="Demo" /> },
             ].map((r) => (
