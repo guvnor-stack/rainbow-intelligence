@@ -24,7 +24,7 @@ function RecentDrawStrip({ draws }: { draws: ReturnType<typeof useDraws>['draws'
     <div className="card p-4">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="font-display text-sm font-semibold text-white">Latest draws</h2>
-        <DemoBadge />
+        {recent[0] ? <OriginBadge origin={recent[0].origin} /> : null}
       </div>
       <div className="flex gap-2 overflow-x-auto pb-1">
         {recent.map((d) => (
