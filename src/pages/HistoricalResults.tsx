@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import { useDraws } from '@/lib/hooks';
-import { ColourDot, DemoBadge, DrawBalls, DrawColourPill, EmptyState, LiveBadge, PageHeader, SourceNotice } from '@/components/ui';
+import { DrawBalls, DrawColourPill, EmptyState, LiveBadge, OriginBadge, PageHeader } from '@/components/ui';
 import { COLOURS, drawWinColour } from '@/lib/analytics';
 import type { Colour } from '@/lib/types';
 
 export default function HistoricalResults() {
-  const { draws, loading, error } = useDraws(300);
+  const { draws, loading, error } = useDraws(500);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | Colour>('all');
 
@@ -22,13 +22,9 @@ export default function HistoricalResults() {
     <div>
       <PageHeader
         title="Historical Results"
-        subtitle="Every captured draw, newest first"
-        right={<DemoBadge label={`${draws.length} demo rows`} />}
+        subtitle="Every verified draw, newest first"
+        right={<LiveBadge label={`${draws.length} verified draws`} />}
       />
-
-      <div className="mb-5">
-        <SourceNotice />
-      </div>
 
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
@@ -75,41 +71,46 @@ export default function HistoricalResults() {
                 <tr className="border-b border-ink-700/60 text-[11px] uppercase tracking-wider text-slate-500">
                   <th className="px-4 py-3 font-medium">Period</th>
                   <th className="px-4 py-3 font-medium">Time</th>
-                  <th className="px-4 py-3 font-medium">Number</th>
-                  <th className="px-4 py-3 font-medium">Colour</th>
-                  <th className="px-4 py-3 font-medium">Side</th>
-                  <th className="px-4 py-3 font-medium">Data</th>
+                  <th className="px-4 py-3 font-medium">Balls</th>
+                  <th className="px-4 py-3 font-medium">Win Colour</th>
+                  <th className="px-4 py-3 font-medium">Sum</th>
+                  <th className="px-4 py-3 font-medium">Source</th>
                 </tr>
               </thead>
               <tbody>
-                {filtered.slice(0, 120).map((d) => (
-                  <tr
-                    key={d.id}
-                    className="border-b border-ink-800/60 transition last:border-0 hover:bg-ink-800/40"
-                  >
-                    <td className="px-4 py-2.5 font-mono text-xs text-slate-300">{d.period_id}</td>
-                    <td className="px-4 py-2.5 text-xs text-slate-400">
-                      {d.draw_time
-                        ? new Date(d.draw_time).toLocaleString([], {
-                            month: 'short',
-                            day: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })
-                        : '—'}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <DrawBalls draw={d} size="sm" />
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <DrawColourPill draw={d} />
-                    </td>
-                    <td className="px-4 py-2.5 text-xs capitalize text-slate-400">
-                      {d.is_big ? 'Big' : 'Small'}
-                    </td>
-                    <td className="px-4 py-2.5">{d.verified ? <LiveBadge /> : <DemoBadge label="Demo" />}</td>
-                  </tr>
-                ))}
+                {filtered.slice(0, 150).map((d) => {
+                  const sum = d.total ?? (d.balls ? d.balls.reduce((a, b) => a + b, 0) : null);
+                  return (
+                    <tr
+                      key={d.id}
+                      className="border-b border-ink-800/60 transition last:border-0 hover:bg-ink-800/40"
+                    >
+                      <td className="px-4 py-2.5 font-mono text-xs text-slate-300">{d.period_id}</td>
+                      <td className="px-4 py-2.5 text-xs text-slate-400">
+                        {d.draw_time
+                          ? new Date(d.draw_time).toLocaleString([], {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '—'}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <DrawBalls draw={d} size="sm" />
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <DrawColourPill draw={d} />
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-xs text-slate-300">
+                        {sum !== null ? `${sum} (${sum <= 148 ? 'Lo' : sum <= 151 ? 'Mid' : 'Hi'})` : '—'}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <OriginBadge origin={d.origin} />
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
