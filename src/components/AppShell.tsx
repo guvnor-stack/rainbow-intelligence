@@ -17,6 +17,7 @@ import {
   Radio,
 } from 'lucide-react';
 import { useState } from 'react';
+import { useKurosoftAutoSync } from '@/lib/hooks';
 
 const NAV = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
@@ -28,7 +29,7 @@ const NAV = [
   { to: '/streaks', label: 'Streak Monitor', icon: Flame },
   { to: '/signals', label: 'Signal Generation', icon: Zap },
   { to: '/verification', label: 'Verification', icon: BadgeCheck },
-  { to: '/strategies', label: 'Strategy Performance', icon: LineChart },
+  { to: '/strategies', label: '5 Strategies & Staking', icon: LineChart },
   { to: '/discord', label: 'Notifications', icon: Bell },
   { to: '/system', label: 'Bot & Logs', icon: Terminal },
 ];
@@ -53,7 +54,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col gap-6 p-4">
       <BrandMark />
-      <nav className="flex flex-1 flex-col gap-1">
+      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto">
         {NAV.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
@@ -73,10 +74,10 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           </NavLink>
         ))}
       </nav>
-      <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3">
-        <p className="text-[11px] font-semibold text-amber-400">Research mode</p>
-        <p className="mt-1 text-[11px] leading-relaxed text-amber-300/70">
-          Analysis only. No betting or wager placement is performed by this platform.
+      <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3">
+        <p className="text-[11px] font-semibold text-emerald-400">Live KuroSoft Feed</p>
+        <p className="mt-1 text-[11px] leading-relaxed text-emerald-300/75">
+          Auto-extracting verified draws every 10 seconds. Analytics &amp; staking plans only.
         </p>
       </div>
     </div>
@@ -86,18 +87,18 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 export default function AppShell({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
+  const { syncing, lastResult, lastSyncAt } = useKurosoftAutoSync(10000);
+
   const active = NAV.find(
     (n) => (n.end ? location.pathname === n.to : location.pathname.startsWith(n.to))
   );
 
   return (
     <div className="min-h-screen bg-ink-950">
-      {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-ink-700/60 bg-ink-900/60 backdrop-blur-md lg:block">
         <SidebarContent />
       </aside>
 
-      {/* Mobile drawer */}
       {menuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <div className="absolute inset-0 bg-black/60" onClick={() => setMenuOpen(false)} />
@@ -107,7 +108,6 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
       )}
 
-      {/* Top bar */}
       <header className="sticky top-0 z-40 flex items-center gap-3 border-b border-ink-700/60 bg-ink-950/85 px-4 py-3 backdrop-blur-md lg:pl-[17.5rem]">
         <button
           className="btn-ghost !p-2 lg:hidden"
@@ -119,13 +119,33 @@ export default function AppShell({ children }: { children: ReactNode }) {
         <div className="lg:hidden">
           <BrandMark />
         </div>
-        <p className="ml-auto hidden text-sm font-medium text-slate-400 lg:block">{active?.label}</p>
+        <div className="ml-auto flex items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-semibold text-emerald-300">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                syncing ? 'animate-ping bg-amber-400' : 'bg-emerald-400'
+              }`}
+            />
+            {syncing
+              ? 'Syncing...'
+              : lastResult?.ok === false
+                ? 'Sync retrying (10s)'
+                : `10s Live${
+                    lastSyncAt
+                      ? ` · ${lastSyncAt.toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                        })}`
+                      : ''
+                  }`}
+          </span>
+          <p className="hidden text-sm font-medium text-slate-400 lg:block">{active?.label}</p>
+        </div>
       </header>
 
-      {/* Content */}
       <main className="px-4 pb-28 pt-5 lg:pb-10 lg:pl-[17.5rem] lg:pr-6">{children}</main>
 
-      {/* Mobile bottom nav */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-ink-700/60 bg-ink-900/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden">
         <div className="flex items-stretch justify-around">
           {NAV.slice(0, 5).map(({ to, label, icon: Icon, end }) => (
