@@ -12,7 +12,103 @@ import type {
   SyncRun,
 } from './types';
 
-export function useDraws(limit = 240) {
+export interface KurosoftSyncResult {
+  ok: boolean;
+  inserted?: number;
+  duplicates?: number;
+  conflicts?: number;
+  missingIds?: string[];
+  checkpointBefore?: string | null;
+  checkpointAfter?: string | null;
+  latestLiveId?: string;
+  error?: string;
+}
+
+export const KUROSOFT_SYNC_EVENT = 'kurosoft:synced';
+
+const syncState: {
+  syncing: boolean;
+  lastResult: KurosoftSyncResult | null;
+  lastSyncAt: Date | null;
+  refCount: number;
+  timer: ReturnType<typeof setInterval> | null;
+  listeners: Set<() => void>;
+} = {
+  syncing: false,
+  lastResult: null,
+  lastSyncAt: null,
+  refCount: 0,
+  timer: null,
+  listeners: new Set(),
+};
+
+function notifySyncListeners() {
+  syncState.listeners.forEach((fn) => fn());
+}
+
+async function runKurosoftSync(limit = 30): Promise<KurosoftSyncResult | null> {
+  if (syncState.syncing) return null;
+  syncState.syncing = true;
+  notifySyncListeners();
+
+  try {
+    const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/kurosoft-sync?limit=${limit}`;
+    const res = await fetch(apiUrl, {
+      headers: { Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
+    });
+    const body = (await res.json()) as KurosoftSyncResult;
+    syncState.lastResult = body;
+    syncState.lastSyncAt = new Date();
+    if (body.ok && (body.inserted ?? 0) > 0) {
+      window.dispatchEvent(new CustomEvent(KUROSOFT_SYNC_EVENT, { detail: body }));
+    }
+    return body;
+  } catch (e) {
+    const errBody: KurosoftSyncResult = { ok: false, error: (e as Error).message };
+    syncState.lastResult = errBody;
+    return errBody;
+  } finally {
+    syncState.syncing = false;
+    notifySyncListeners();
+  }
+}
+
+export function useKurosoftAutoSync(intervalMs = 10000) {
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    const listener = () => setTick((t) => t + 1);
+    syncState.listeners.add(listener);
+    syncState.refCount += 1;
+
+    if (syncState.refCount === 1) {
+      runKurosoftSync(30);
+      syncState.timer = setInterval(() => {
+        runKurosoftSync(30);
+      }, intervalMs);
+    }
+
+    return () => {
+      syncState.listeners.delete(listener);
+      syncState.refCount = Math.max(0, syncState.refCount - 1);
+      if (syncState.refCount === 0 && syncState.timer) {
+        clearInterval(syncState.timer);
+        syncState.timer = null;
+      }
+    };
+  }, [intervalMs]);
+
+  const syncNow = useCallback((limit = 30) => runKurosoftSync(limit), []);
+
+  return {
+    syncing: syncState.syncing,
+    lastResult: syncState.lastResult,
+    lastSyncAt: syncState.lastSyncAt,
+    syncNow,
+  };
+}
+
+export function useDraws(limit = 500) {
   const [draws, setDraws] = useState<Draw[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -21,6 +117,7 @@ export function useDraws(limit = 240) {
     const { data, error: err } = await supabase
       .from('draws')
       .select('*')
+      .neq('origin', 'demo')
       .order('period_id', { ascending: false })
       .limit(limit);
     if (err) setError(err.message);
@@ -37,8 +134,11 @@ export function useDraws(limit = 240) {
       .channel('draws-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'draws' }, () => load())
       .subscribe();
+    const onSynced = () => load();
+    window.addEventListener(KUROSOFT_SYNC_EVENT, onSynced);
     return () => {
       supabase.removeChannel(channel);
+      window.removeEventListener(KUROSOFT_SYNC_EVENT, onSynced);
     };
   }, [load]);
 
@@ -53,6 +153,7 @@ export function useSignals() {
     const { data } = await supabase
       .from('signals')
       .select('*, strategy:strategies(name)')
+      .eq('is_demo', false)
       .order('created_at', { ascending: false })
       .limit(100);
     setSignals((data ?? []) as Signal[]);
@@ -82,6 +183,7 @@ export function useStrategies() {
       const { data } = await supabase
         .from('strategies')
         .select('*')
+        .eq('is_demo', false)
         .order('created_at', { ascending: true });
       setStrategies((data ?? []) as Strategy[]);
       setLoading(false);
@@ -116,13 +218,18 @@ export function useBotStatus() {
   const [status, setStatus] = useState<BotStatus | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    (async () => {
-      const { data } = await supabase.from('bot_status').select('*').limit(1).maybeSingle();
-      setStatus(data);
-      setLoading(false);
-    })();
+  const load = useCallback(async () => {
+    const { data } = await supabase.from('bot_status').select('*').limit(1).maybeSingle();
+    setStatus(data);
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    load();
+    const onSynced = () => load();
+    window.addEventListener(KUROSOFT_SYNC_EVENT, onSynced);
+    return () => window.removeEventListener(KUROSOFT_SYNC_EVENT, onSynced);
+  }, [load]);
 
   return { status, loading };
 }
@@ -164,6 +271,9 @@ export function useSyncRuns() {
 
   useEffect(() => {
     load();
+    const onSynced = () => load();
+    window.addEventListener(KUROSOFT_SYNC_EVENT, onSynced);
+    return () => window.removeEventListener(KUROSOFT_SYNC_EVENT, onSynced);
   }, [load]);
 
   return { runs, loading, reload: load };
@@ -185,6 +295,9 @@ export function useCheckpoint() {
 
   useEffect(() => {
     load();
+    const onSynced = () => load();
+    window.addEventListener(KUROSOFT_SYNC_EVENT, onSynced);
+    return () => window.removeEventListener(KUROSOFT_SYNC_EVENT, onSynced);
   }, [load]);
 
   return { checkpoint, loading, reload: load };
