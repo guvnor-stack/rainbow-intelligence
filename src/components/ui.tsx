@@ -1,12 +1,16 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, FlaskConical, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import type { Draw, Colour } from '@/lib/types';
 import { COLOUR_HEX, drawWinColour, drawNumber } from '@/lib/analytics';
 
 export function DrawBalls({ draw, size = 'md' }: { draw: Draw; size?: 'sm' | 'md' }) {
   const cls = size === 'sm' ? 'h-5 w-5 text-[9px]' : 'h-7 w-7 text-[11px]';
   if (!draw.balls || draw.balls.length === 0) {
-    return draw.number !== null ? <NumberBall n={draw.number} small={size === 'sm'} /> : <span className="text-slate-600">—</span>;
+    return draw.number !== null ? (
+      <NumberBall n={draw.number} small={size === 'sm'} />
+    ) : (
+      <span className="text-slate-600">—</span>
+    );
   }
   return (
     <span className="inline-flex gap-1">
@@ -33,17 +37,8 @@ export function DrawBalls({ draw, size = 'md' }: { draw: Draw; size?: 'sm' | 'md
 }
 
 export function OriginBadge({ origin }: { origin: Draw['origin'] }) {
-  if (origin === 'demo') return <DemoBadge label="Demo" />;
   if (origin === 'imported') return <LiveBadge label="Imported" />;
   return <LiveBadge label="Live" />;
-}
-
-export function DemoBadge({ label = 'Demo data' }: { label?: string }) {
-  return (
-    <span className="badge-demo">
-      <FlaskConical className="h-3 w-3" /> {label}
-    </span>
-  );
 }
 
 export function LiveBadge({ label = 'Verified' }: { label?: string }) {
@@ -51,18 +46,6 @@ export function LiveBadge({ label = 'Verified' }: { label?: string }) {
     <span className="badge-live">
       <ShieldCheck className="h-3 w-3" /> {label}
     </span>
-  );
-}
-
-export function SourceNotice() {
-  return (
-    <div className="flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2.5 text-xs leading-relaxed text-amber-300/90">
-      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-      <span>
-        Live collector is not connected. All results and signals below are synthetic demo data
-        for interface preview — they are not real 49ja results and must not be used for decisions.
-      </span>
-    </div>
   );
 }
 
