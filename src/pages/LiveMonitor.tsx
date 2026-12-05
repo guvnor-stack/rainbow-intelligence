@@ -1,73 +1,34 @@
-import { useCallback, useEffect, useState } from 'react';
 import { Activity, Database, RefreshCw, Radio, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
-import { useCheckpoint, useConflicts, useDraws, useSyncRuns } from '@/lib/hooks';
-import { StatCard, PageHeader, LiveBadge, DemoBadge } from '@/components/ui';
-
-interface SyncResult {
-  ok: boolean;
-  inserted?: number;
-  duplicates?: number;
-  conflicts?: number;
-  missingIds?: string[];
-  checkpointBefore?: string | null;
-  checkpointAfter?: string | null;
-  latestLiveId?: string;
-  error?: string;
-}
+import { useCheckpoint, useConflicts, useDraws, useKurosoftAutoSync, useSyncRuns } from '@/lib/hooks';
+import { StatCard, PageHeader, LiveBadge } from '@/components/ui';
 
 export default function LiveMonitor() {
-  const { draws } = useDraws(1000);
+  const { draws, reload: reloadDraws } = useDraws(1000);
   const { runs, reload: reloadRuns } = useSyncRuns();
   const { checkpoint, reload: reloadCp } = useCheckpoint();
   const { conflicts } = useConflicts();
-  const [syncing, setSyncing] = useState(false);
-  const [result, setResult] = useState<SyncResult | null>(null);
+  const { syncing, lastResult, syncNow } = useKurosoftAutoSync(10000);
 
   const imported = draws.filter((d) => d.origin === 'imported');
   const live = draws.filter((d) => d.origin === 'live');
-  const demo = draws.filter((d) => d.origin === 'demo');
-
   const latestImported = imported[0] ?? null;
   const latestLive = live[0] ?? null;
   const lastRun = runs[0] ?? null;
 
-  const sync = useCallback(async () => {
-    setSyncing(true);
-    setResult(null);
-    const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/kurosoft-sync`;
-    try {
-      const res = await fetch(apiUrl, {
-        headers: { Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-      });
-      const body = (await res.json()) as SyncResult;
-      setResult(body);
-      await Promise.all([reloadRuns(), reloadCp()]);
-    } catch (e) {
-      setResult({ ok: false, error: (e as Error).message });
-    }
-    setSyncing(false);
-  }, [reloadRuns, reloadCp]);
-
-  // Poll the KuroSoft feed automatically every 5 minutes so the monitor
-  // advances without anyone clicking — matching the "continue monitoring
-  // automatically" requirement. Uses the same edge function endpoint.
-  useEffect(() => {
-    const t = setInterval(() => {
-      if (!syncing) sync();
-    }, 5 * 60 * 1000);
-    return () => clearInterval(t);
-  }, [sync, syncing]);
+  async function handleFullSync() {
+    await syncNow(500);
+    await Promise.all([reloadDraws(), reloadRuns(), reloadCp()]);
+  }
 
   return (
     <div>
       <PageHeader
         title="Live Monitor"
-        subtitle="Continuity between imported history and the KuroSoft live feed"
+        subtitle="Automatic 10-second extraction from the KuroSoft 49ja live feed"
         right={
-          <button className="btn-primary" onClick={sync} disabled={syncing}>
+          <button className="btn-primary" onClick={handleFullSync} disabled={syncing}>
             <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-            {syncing ? 'Syncing...' : 'Sync now'}
+            {syncing ? 'Syncing...' : 'Full Sync (500)'}
           </button>
         }
       />
@@ -81,48 +42,49 @@ export default function LiveMonitor() {
         <StatCard
           label="Latest live draw"
           value={latestLive?.period_id ?? '—'}
-          sub={latestLive ? new Date(latestLive.created_at).toLocaleString() : 'Not synced yet'}
+          sub={latestLive ? new Date(latestLive.created_at).toLocaleString() : 'Waiting for draw'}
         />
         <StatCard
           label="Checkpoint"
           value={checkpoint?.checkpoint_draw_id ?? '—'}
-          sub={checkpoint?.checkpoint_source ?? 'Waiting for first sync'}
+          sub={checkpoint?.checkpoint_source ?? 'kurosoft-feed (10s)'}
         />
         <StatCard
-          label="Last sync"
-          value={lastRun ? new Date(lastRun.started_at).toLocaleTimeString() : '—'}
-          sub={lastRun ? lastRun.status : 'No runs yet'}
+          label="Polling cadence"
+          value="10 sec"
+          sub={lastRun ? `Last logged: ${new Date(lastRun.started_at).toLocaleTimeString()}` : 'Active'}
+          accent="text-emerald-400"
         />
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label="New draws collected" value={lastRun?.new_draws ?? 0} sub="Last run" />
-        <StatCard label="Duplicates prevented" value={lastRun?.duplicates_prevented ?? 0} sub="Last run" />
+        <StatCard label="Last poll new" value={lastResult?.inserted ?? lastRun?.new_draws ?? 0} sub="Latest check" />
+        <StatCard label="Duplicates skipped" value={lastResult?.duplicates ?? lastRun?.duplicates_prevented ?? 0} sub="Latest check" />
         <StatCard
           label="Missing draws"
-          value={lastRun?.missing_ids?.length ?? 0}
-          sub={lastRun?.missing_ids?.length ? (lastRun.missing_ids.slice(0, 3).join(', ') + (lastRun.missing_ids.length > 3 ? '…' : '')) : 'None'}
+          value={lastResult?.missingIds?.length ?? lastRun?.missing_ids?.length ?? 0}
+          sub={lastRun?.missing_ids?.length ? lastRun.missing_ids.slice(0, 3).join(', ') : 'None'}
         />
-        <StatCard label="Awaiting verification" value={conflicts.filter((c) => !c.resolved).length} sub="Open conflicts" />
+        <StatCard label="Conflicts" value={conflicts.filter((c) => !c.resolved).length} sub="Open conflicts" />
       </div>
 
-      {result && (
+      {lastResult && (
         <div
           className={`mt-4 flex items-start gap-2 rounded-xl border px-3 py-3 text-sm ${
-            result.ok
+            lastResult.ok
               ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
               : 'border-red-500/30 bg-red-500/10 text-red-300'
           }`}
         >
-          {result.ok ? (
+          {lastResult.ok ? (
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
           ) : (
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           )}
           <span>
-            {result.ok
-              ? `Sync ok — ${result.inserted} new, ${result.duplicates} duplicates skipped, ${result.conflicts} conflicts, checkpoint ${result.checkpointBefore ?? '∅'} → ${result.checkpointAfter}.`
-              : `Sync failed: ${result.error}. Nothing was written — retry when the feed is reachable.`}
+            {lastResult.ok
+              ? `10s poll ok — ${lastResult.inserted} new, ${lastResult.duplicates} duplicates skipped, ${lastResult.conflicts} conflicts, checkpoint ${lastResult.checkpointBefore ?? '∅'} → ${lastResult.checkpointAfter}.`
+              : `Sync failed: ${lastResult.error}. Retrying automatically in 10 seconds.`}
           </span>
         </div>
       )}
@@ -130,13 +92,12 @@ export default function LiveMonitor() {
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <div className="card p-4">
           <h2 className="mb-3 flex items-center gap-2 font-display text-sm font-semibold text-white">
-            <Database className="h-4 w-4 text-blue-400" /> Dataset breakdown
+            <Database className="h-4 w-4 text-blue-400" /> Verified dataset breakdown
           </h2>
           <div className="space-y-2 text-sm">
             {[
               { label: 'Imported historical', n: imported.length, badge: <LiveBadge label="Verified" /> },
               { label: 'Newly collected live', n: live.length, badge: <LiveBadge label="Live" /> },
-              { label: 'Simulated demo', n: demo.length, badge: <DemoBadge label="Demo" /> },
             ].map((r) => (
               <div
                 key={r.label}
@@ -150,18 +111,17 @@ export default function LiveMonitor() {
             ))}
           </div>
           <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
-            These three origins are kept strictly separate in the database. Demo rows are never
-            mixed with imported or live records, and never counted toward strategy performance.
+            All demo records are excluded. Only verified imported history and live KuroSoft draws are stored and analysed.
           </p>
         </div>
 
         <div className="card p-4">
           <h2 className="mb-3 flex items-center gap-2 font-display text-sm font-semibold text-white">
-            <Activity className="h-4 w-4 text-blue-400" /> Recent sync runs
+            <Activity className="h-4 w-4 text-blue-400" /> Recent sync events
           </h2>
           {runs.length === 0 ? (
             <p className="text-sm text-slate-500">
-              No sync runs yet. Trigger one with "Sync now" once history is imported.
+              Sync events are logged whenever new draws arrive or on Full Sync.
             </p>
           ) : (
             <div className="max-h-72 space-y-2 overflow-y-auto">
