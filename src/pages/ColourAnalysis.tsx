@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useDraws } from '@/lib/hooks';
 import { colourCounts, colourPercentages, COLOUR_HEX, COLOURS, drawWinColour } from '@/lib/analytics';
 import type { Colour } from '@/lib/types';
-import { ColourDot, DemoBadge, PageHeader, SourceNotice, StatCard } from '@/components/ui';
+import { ColourDot, LiveBadge, PageHeader, StatCard } from '@/components/ui';
 
 const WINDOWS = [
   { label: 'Last 50', size: 50 },
@@ -19,7 +19,6 @@ export default function ColourAnalysis() {
   const counts = colourCounts(slice);
   const pct = colourPercentages(slice);
 
-  // 10-round rolling share for the focused colour
   const rolling: number[] = [];
   const oldestFirst = [...slice].reverse();
   for (let i = 0; i < oldestFirst.length; i++) {
@@ -28,13 +27,6 @@ export default function ColourAnalysis() {
     const hit = win.filter((d) => drawWinColour(d) === focus).length;
     rolling.push((hit / win.length) * 100);
   }
-
-  const gap = (() => {
-    for (let i = 0; i < slice.length; i++) {
-      if (drawWinColour(slice[i]) === focus) return i;
-    }
-    return slice.length;
-  })();
 
   const maxRolling = 100;
   const points = rolling
@@ -45,13 +37,9 @@ export default function ColourAnalysis() {
     <div>
       <PageHeader
         title="Colour Analysis"
-        subtitle="Red, Green and Blue frequency breakdown"
-        right={<DemoBadge />}
+        subtitle="Red, Green and Blue frequency breakdown on verified draws"
+        right={<LiveBadge label="Live & Verified" />}
       />
-
-      <div className="mb-5">
-        <SourceNotice />
-      </div>
 
       <div className="mb-4 flex gap-2 overflow-x-auto">
         {WINDOWS.map((w) => (
@@ -102,23 +90,11 @@ export default function ColourAnalysis() {
         {loading ? (
           <p className="text-sm text-slate-500">Loading...</p>
         ) : rolling.length < 2 ? (
-          <p className="text-sm text-slate-500">Not enough data yet.</p>
+          <p className="text-sm text-slate-500">Not enough verified draws yet.</p>
         ) : (
-          <svg
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            className="h-40 w-full overflow-visible"
-          >
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-40 w-full overflow-visible">
             {[0, 25, 50, 75, 100].map((y) => (
-              <line
-                key={y}
-                x1="0"
-                x2="100"
-                y1={y}
-                y2={y}
-                stroke="#1a2438"
-                strokeWidth="0.4"
-              />
+              <line key={y} x1="0" x2="100" y1={y} y2={y} stroke="#1a2438" strokeWidth="0.4" />
             ))}
             <polyline
               points={points}
@@ -137,30 +113,34 @@ export default function ColourAnalysis() {
       </div>
 
       <div className="mt-4 grid gap-4 md:grid-cols-3">
-        {COLOURS.map((c) => (
-          <div key={c} className="card p-4">
-            <div className="flex items-center gap-2">
-              <ColourDot colour={c} className="h-3 w-3" />
-              <p className="text-sm font-semibold capitalize text-white">{c}</p>
+        {COLOURS.map((c) => {
+          const colGap = (() => {
+            for (let i = 0; i < slice.length; i++) {
+              if (drawWinColour(slice[i]) === c) return i;
+            }
+            return slice.length;
+          })();
+          return (
+            <div key={c} className="card p-4">
+              <div className="flex items-center gap-2">
+                <ColourDot colour={c} className="h-3 w-3" />
+                <p className="text-sm font-semibold capitalize text-white">{c}</p>
+              </div>
+              <p className="mt-2 text-xs text-slate-400">
+                Current absence:{' '}
+                <span className="font-mono font-semibold text-white">
+                  {colGap === slice.length ? 'n/a' : `${colGap} rounds`}
+                </span>
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                Window share:{' '}
+                <span className="font-mono font-semibold" style={{ color: COLOUR_HEX[c] }}>
+                  {pct[c].toFixed(1)}%
+                </span>
+              </p>
             </div>
-            <p className="mt-2 text-xs text-slate-400">
-              Current absence: <span className="font-mono font-semibold text-white">{gap === slice.length ? 'n/a' : `${gap} rounds`}</span>
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              Window share:{' '}
-              <span className="font-mono font-semibold" style={{ color: COLOUR_HEX[c] }}>
-                {pct[c].toFixed(1)}%
-              </span>
-            </p>
-            <p className="mt-1 text-xs text-slate-500">
-              Expected fair share: 33.3% — deviation{' '}
-              <span className={pct[c] >= 33.3 ? 'text-emerald-400' : 'text-amber-400'}>
-                {pct[c] >= 33.3 ? '+' : ''}
-                {(pct[c] - 33.3).toFixed(1)}pp
-              </span>
-            </p>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
