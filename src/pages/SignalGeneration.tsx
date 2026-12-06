@@ -1,150 +1,109 @@
 import { useState } from 'react';
-import { CheckCircle2, Sparkles, Zap } from 'lucide-react';
+import { CheckCircle2, XCircle } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { useDraws, useSignals, useStrategies } from '@/lib/hooks';
-import { generateDemoSignals, COLOUR_HEX } from '@/lib/analytics';
-import type { ColourKey } from '@/lib/analytics';
-import type { Signal } from '@/lib/types';
-import { ColourDot, DemoBadge, EmptyState, PageHeader, SourceNotice } from '@/components/ui';
+import { useSignals } from '@/lib/hooks';
+import { signalAccuracy } from '@/lib/analytics';
+import { EmptyState, LiveBadge, PageHeader, StatCard } from '@/components/ui';
 
-export default function SignalGeneration() {
-  const { draws } = useDraws(240);
+export default function SignalVerification() {
   const { signals, reload } = useSignals();
-  const { strategies } = useStrategies();
-  const [generating, setGenerating] = useState(false);
-  const [saved, setSaved] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const proposals = draws.length > 0 ? generateDemoSignals(draws, 3) : [];
+  const accuracy = signalAccuracy(signals);
 
-  async function saveSignal(p: (typeof proposals)[number]) {
-    setGenerating(true);
-    const nextPeriod = `DEMO-${Date.now()}`;
-    await supabase.from('signals').insert({
-      period_id: nextPeriod,
-      prediction: p.prediction,
-      confidence: Math.round(p.confidence),
-      is_demo: true,
-      status: 'pending',
-    });
+  async function resolve(id: string, status: 'won' | 'lost') {
+    setBusyId(id);
+    await supabase.from('signals').update({ status }).eq('id', id);
     await reload();
-    setSaved(p.prediction);
-    setGenerating(false);
-    setTimeout(() => setSaved(null), 2500);
+    setBusyId(null);
   }
+
+  const pending = signals.filter((s) => s.status === 'pending');
+  const resolved = signals.filter((s) => s.status !== 'pending');
 
   return (
     <div>
       <PageHeader
-        title="Signal Generation"
-        subtitle="Create research signals from current patterns"
-        right={<DemoBadge label="Demo engine" />}
+        title="Signal Verification"
+        subtitle="Verified win/loss records against live KuroSoft outcomes"
+        right={<LiveBadge label="Verified Records" />}
       />
 
-      <div className="mb-5">
-        <SourceNotice />
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <StatCard label="Win rate" value={accuracy.winRate === null ? '—' : `${accuracy.winRate.toFixed(1)}%`} />
+        <StatCard label="Wins" value={accuracy.wins} accent="text-emerald-400" />
+        <StatCard label="Losses" value={accuracy.losses} accent="text-red-400" />
+        <StatCard label="Pending" value={accuracy.pending} />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <div className="card p-4">
-          <h2 className="mb-3 flex items-center gap-2 font-display text-sm font-semibold text-white">
-            <Sparkles className="h-4 w-4 text-blue-400" /> Proposed signals
-          </h2>
-          {proposals.length === 0 ? (
-            <EmptyState message="No draw data yet — signals cannot be generated." />
+          <h2 className="mb-3 font-display text-sm font-semibold text-white">Awaiting verification</h2>
+          {pending.length === 0 ? (
+            <EmptyState message="No pending signals." />
           ) : (
-            <div className="space-y-3">
-              {proposals.map((p) => (
-                <div
-                  key={p.id}
-                  className="rounded-xl border border-ink-700/60 bg-ink-850 p-3.5"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <span
-                      className="inline-flex items-center gap-2 text-sm font-semibold capitalize"
-                      style={{ color: COLOUR_HEX[p.prediction as ColourKey] }}
+            <div className="space-y-2">
+              {pending.slice(0, 12).map((s) => (
+                <div key={s.id} className="rounded-xl border border-ink-700/60 bg-ink-850 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-medium text-white">{s.prediction}</p>
+                    <p className="font-mono text-[11px] text-slate-500">#{s.period_id}</p>
+                  </div>
+                  <div className="mt-2.5 flex gap-2">
+                    <button
+                      className="btn-primary flex-1 !py-2 text-xs"
+                      disabled={busyId === s.id}
+                      onClick={() => resolve(s.id, 'won')}
                     >
-                      <ColourDot colour={p.prediction} className="h-3 w-3" /> {p.prediction}
-                    </span>
-                    <span className="font-mono text-xs text-slate-400">
-                      {p.confidence.toFixed(0)}% confidence
-                    </span>
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Won
+                    </button>
+                    <button
+                      className="btn-ghost flex-1 !py-2 text-xs hover:!border-red-500/40 hover:!text-red-300"
+                      disabled={busyId === s.id}
+                      onClick={() => resolve(s.id, 'lost')}
+                    >
+                      <XCircle className="h-3.5 w-3.5" /> Lost
+                    </button>
                   </div>
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-ink-700">
-                    <div
-                      className="h-full rounded-full bg-blue-500 transition-all duration-500"
-                      style={{ width: `${p.confidence}%` }}
-                    />
-                  </div>
-                  <p className="mt-2 text-xs leading-relaxed text-slate-400">{p.basis}</p>
-                  <button
-                    className="btn-primary mt-3 w-full text-xs"
-                    disabled={generating}
-                    onClick={() => saveSignal(p)}
-                  >
-                    <Zap className="h-3.5 w-3.5" />
-                    Save as tracked signal
-                  </button>
                 </div>
               ))}
-              {saved && (
-                <p className="flex items-center gap-1.5 text-xs text-emerald-400">
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Signal saved and tracked as demo.
-                </p>
-              )}
             </div>
           )}
         </div>
 
         <div className="card p-4">
-          <h2 className="mb-3 font-display text-sm font-semibold text-white">Tracked signals</h2>
-          {signals.length === 0 ? (
-            <EmptyState message="Nothing tracked yet." />
+          <h2 className="mb-3 font-display text-sm font-semibold text-white">Verified records</h2>
+          {resolved.length === 0 ? (
+            <EmptyState message="No resolved signals yet." />
           ) : (
             <div className="space-y-2">
-              {signals.slice(0, 10).map((s: Signal) => (
+              {resolved.slice(0, 12).map((s) => (
                 <div
                   key={s.id}
                   className="flex items-center justify-between rounded-xl border border-ink-700/60 bg-ink-850 px-3 py-2.5"
                 >
                   <div>
-                    <p className="text-sm font-medium capitalize text-white">{s.prediction}</p>
-                    <p className="text-[11px] text-slate-500">
-                      {s.strategy?.name ?? 'Ad-hoc'} · conf {Number(s.confidence).toFixed(0)}%
-                    </p>
+                    <p className="text-sm font-medium text-white">{s.prediction}</p>
+                    <p className="text-[11px] text-slate-500">#{s.period_id}</p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {s.is_demo && <DemoBadge label="Demo" />}
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                        s.status === 'won'
-                          ? 'bg-emerald-500/10 text-emerald-400'
-                          : s.status === 'lost'
-                            ? 'bg-red-500/10 text-red-400'
-                            : 'bg-slate-500/10 text-slate-400'
-                      }`}
-                    >
-                      {s.status}
-                    </span>
-                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                      s.status === 'won'
+                        ? 'bg-emerald-500/10 text-emerald-400'
+                        : 'bg-red-500/10 text-red-400'
+                    }`}
+                  >
+                    {s.status === 'won' ? (
+                      <CheckCircle2 className="h-3 w-3" />
+                    ) : (
+                      <XCircle className="h-3 w-3" />
+                    )}
+                    {s.status}
+                  </span>
                 </div>
               ))}
             </div>
           )}
-        </div>
-      </div>
-
-      <div className="mt-4 card p-4">
-        <h2 className="mb-2 font-display text-sm font-semibold text-white">Available strategies</h2>
-        <div className="grid gap-3 md:grid-cols-3">
-          {strategies.map((s) => (
-            <div key={s.id} className="rounded-xl border border-ink-700/60 bg-ink-850 p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-white">{s.name}</p>
-                {s.is_demo && <DemoBadge label="Unproven" />}
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{s.description}</p>
-            </div>
-          ))}
         </div>
       </div>
     </div>
