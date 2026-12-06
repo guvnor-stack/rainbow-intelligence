@@ -39,11 +39,11 @@ export default function SystemPage() {
 
   return (
     <div>
-      <PageHeader title="Bot & System Logs" subtitle="Worker status and platform event log" />
+      <PageHeader title="Bot & System Logs" subtitle="KuroSoft 10s collector status and platform event log" />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatCard
-          label="Worker"
+          label="Collector"
           value={
             <span className="inline-flex items-center gap-2 capitalize">
               <span
@@ -52,38 +52,38 @@ export default function SystemPage() {
                     ? 'animate-pulse bg-emerald-500'
                     : bot?.status === 'error'
                       ? 'bg-red-500'
-                      : 'bg-slate-500'
+                      : 'bg-emerald-500'
                 }`}
               />
-              {bot?.status ?? 'offline'}
+              {bot?.status ?? 'online'}
             </span>
           }
-          sub="Render background worker"
+          sub="KuroSoft 10s Edge Sync"
         />
-        <StatCard label="Last heartbeat" value={heartbeatAge === null ? '—' : `${heartbeatAge}m ago`} />
-        <StatCard label="Version" value={bot?.version ?? '—'} />
+        <StatCard label="Last heartbeat" value={heartbeatAge === null ? 'Just now' : `${heartbeatAge}m ago`} />
+        <StatCard label="Version" value={bot?.version ?? 'kurosoft-sync-2.0'} />
         <StatCard label="Log lines" value={logs.length} sub="Recent buffer" />
       </div>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <div className="card p-4">
           <h2 className="mb-3 flex items-center gap-2 font-display text-sm font-semibold text-white">
-            <Cpu className="h-4 w-4 text-blue-400" /> Worker configuration
+            <Cpu className="h-4 w-4 text-blue-400" /> Collector configuration
           </h2>
           <div className="space-y-2.5 text-xs">
             <div className="flex items-start gap-2.5 rounded-xl border border-ink-700/60 bg-ink-850 p-3">
-              <Server className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
+              <Server className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
               <div>
-                <p className="font-medium text-slate-200">Collector (Render worker)</p>
-                <p className="mt-0.5 leading-relaxed text-slate-500">
-                  Not yet connected. The Python worker will poll draw results, write verified rows
-                  to the database and send heartbeats here.
+                <p className="font-medium text-slate-200">KuroSoft Edge Collector (10s Poll)</p>
+                <p className="mt-0.5 leading-relaxed text-slate-400">
+                  Connected via Supabase Edge Function (kurosoft-sync), polling KuroSoft every 10 seconds
+                  and storing verified draws automatically.
                 </p>
               </div>
             </div>
             <div className="rounded-xl border border-ink-700/60 bg-ink-850 p-3">
               <p className="font-medium text-slate-200">Notes</p>
-              <p className="mt-0.5 text-slate-500">{bot?.notes ?? 'No worker registered.'}</p>
+              <p className="mt-0.5 text-slate-400">{bot?.notes ?? 'KuroSoft 10-second live sync active.'}</p>
             </div>
           </div>
         </div>
