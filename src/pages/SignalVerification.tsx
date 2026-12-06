@@ -1,127 +1,153 @@
 import { useState } from 'react';
-import { CheckCircle2, XCircle } from 'lucide-react';
+import { CheckCircle2, Sparkles, Zap } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useDraws, useSignals } from '@/lib/hooks';
-import { signalAccuracy } from '@/lib/analytics';
-import { DemoBadge, EmptyState, LiveBadge, PageHeader, SourceNotice, StatCard } from '@/components/ui';
+import { STRATEGIES_5, simulateStrategy5, type LivePickSignal } from '@/lib/strategiesEngine';
+import type { Signal } from '@/lib/types';
+import { EmptyState, LiveBadge, PageHeader } from '@/components/ui';
 
-export default function SignalVerification() {
+export default function SignalGeneration() {
+  const { draws } = useDraws(300);
   const { signals, reload } = useSignals();
-  const { draws } = useDraws(240);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  const accuracy = signalAccuracy(signals);
+  const latestPeriod = draws[0]?.period_id;
+  const nextPeriod =
+    latestPeriod && /^\d+$/.test(latestPeriod)
+      ? String(Number(latestPeriod) + 1)
+      : `NEXT-${Date.now()}`;
 
-  async function resolve(id: string, status: 'won' | 'lost') {
-    setBusyId(id);
-    await supabase.from('signals').update({ status }).eq('id', id);
+  const proposals =
+    draws.length >= 20
+      ? STRATEGIES_5.map((meta) => ({
+          meta,
+          sim: simulateStrategy5(meta.key, draws, 50000, 100, 'best'),
+        }))
+      : [];
+
+  async function saveSignal(metaName: string, sig: LivePickSignal, confidence: number) {
+    setGenerating(true);
+    setSaveError(null);
+    const fullLabel = `${metaName}: ${sig.pickText}`;
+
+    const { error: firstErr } = await supabase.from('signals').insert({
+      period_id: nextPeriod,
+      prediction: fullLabel,
+      confidence: Math.round(confidence),
+      is_demo: false,
+      status: 'pending',
+    });
+
+    if (firstErr) {
+      const { error: secondErr } = await supabase.from('signals').insert({
+        period_id: nextPeriod,
+        prediction: sig.fallbackPrediction,
+        confidence: Math.round(confidence),
+        is_demo: false,
+        status: 'pending',
+      });
+      if (secondErr) {
+        setSaveError(secondErr.message);
+        setGenerating(false);
+        return;
+      }
+    }
+
     await reload();
-    setBusyId(null);
+    setSaved(fullLabel);
+    setGenerating(false);
+    setTimeout(() => setSaved(null), 2500);
   }
-
-  const pending = signals.filter((s) => s.status === 'pending');
-  const resolved = signals.filter((s) => s.status !== 'pending');
 
   return (
     <div>
       <PageHeader
-        title="Signal Verification"
-        subtitle="Win/loss records against actual draw outcomes"
-        right={<LiveBadge label="Win/loss records" />}
+        title="Signal Generation"
+        subtitle={`Live next-draw signals for #${nextPeriod} across your 5 49ja strategies`}
+        right={<LiveBadge label="Live Engine (10s)" />}
       />
 
-      <div className="mb-5">
-        <SourceNotice />
-      </div>
-
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label="Win rate" value={accuracy.winRate === null ? '—' : `${accuracy.winRate.toFixed(1)}%`} />
-        <StatCard label="Wins" value={accuracy.wins} accent="text-emerald-400" />
-        <StatCard label="Losses" value={accuracy.losses} accent="text-red-400" />
-        <StatCard label="Pending" value={accuracy.pending} />
-      </div>
-
-      <div className="mt-5 grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2">
         <div className="card p-4">
-          <h2 className="mb-3 font-display text-sm font-semibold text-white">Awaiting verification</h2>
-          {pending.length === 0 ? (
-            <EmptyState message="No pending signals." />
+          <h2 className="mb-3 flex items-center gap-2 font-display text-sm font-semibold text-white">
+            <Sparkles className="h-4 w-4 text-blue-400" /> Live 5-Strategy Proposals
+          </h2>
+          {proposals.length === 0 ? (
+            <EmptyState message="Need at least 20 verified draws to compute live signals." />
           ) : (
-            <div className="space-y-2">
-              {pending.slice(0, 10).map((s) => (
-                <div
-                  key={s.id}
-                  className="rounded-xl border border-ink-700/60 bg-ink-850 p-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-sm font-medium capitalize text-white">{s.prediction}</p>
-                      <p className="text-[11px] text-slate-500">{s.period_id}</p>
-                    </div>
-                    {s.is_demo && <DemoBadge label="Demo" />}
+            <div className="space-y-3">
+              {proposals.map(({ meta, sim }) => (
+                <div key={meta.key} className="rounded-xl border border-ink-700/60 bg-ink-850 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-blue-400">
+                      {meta.game} — {meta.name}
+                    </span>
+                    <span className="font-mono text-xs text-emerald-400">
+                      {meta.cycleWinPct}% cycle
+                    </span>
                   </div>
-                  <div className="mt-2.5 flex gap-2">
-                    <button
-                      className="btn-primary flex-1 !py-2 text-xs"
-                      disabled={busyId === s.id}
-                      onClick={() => resolve(s.id, 'won')}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Won
-                    </button>
-                    <button
-                      className="btn-ghost flex-1 !py-2 text-xs hover:!border-red-500/40 hover:!text-red-300"
-                      disabled={busyId === s.id}
-                      onClick={() => resolve(s.id, 'lost')}
-                    >
-                      <XCircle className="h-3.5 w-3.5" /> Lost
-                    </button>
-                  </div>
+                  <p className="mt-1.5 font-mono text-sm font-semibold text-amber-300">
+                    {sim.nextSignal.pickText}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-400">{sim.nextSignal.reason}</p>
+                  <button
+                    className="btn-primary mt-3 w-full text-xs"
+                    disabled={generating || !sim.nextSignal.ready}
+                    onClick={() => saveSignal(meta.game, sim.nextSignal, meta.cycleWinPct)}
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    {sim.nextSignal.ready ? `Track for #${nextPeriod}` : 'Waiting for Trigger'}
+                  </button>
                 </div>
               ))}
+              {saved && (
+                <p className="flex items-center gap-1.5 text-xs text-emerald-400">
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Tracked live signal: {saved}
+                </p>
+              )}
+              {saveError && (
+                <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                  Could not save signal: {saveError}
+                </p>
+              )}
             </div>
           )}
         </div>
 
         <div className="card p-4">
-          <h2 className="mb-3 font-display text-sm font-semibold text-white">Verified records</h2>
-          {resolved.length === 0 ? (
-            <EmptyState message="No resolved signals yet." />
+          <h2 className="mb-3 font-display text-sm font-semibold text-white">Tracked live signals</h2>
+          {signals.length === 0 ? (
+            <EmptyState message="No live signals tracked yet." />
           ) : (
             <div className="space-y-2">
-              {resolved.slice(0, 12).map((s) => (
+              {signals.slice(0, 12).map((s: Signal) => (
                 <div
                   key={s.id}
                   className="flex items-center justify-between rounded-xl border border-ink-700/60 bg-ink-850 px-3 py-2.5"
                 >
-                  <div>
-                    <p className="text-sm font-medium capitalize text-white">{s.prediction}</p>
-                    <p className="text-[11px] text-slate-500">{s.period_id}</p>
+                  <div className="min-w-0 pr-2">
+                    <p className="truncate text-xs font-semibold text-white">{s.prediction}</p>
+                    <p className="text-[11px] text-slate-500">
+                      #{s.period_id} · target {Number(s.confidence).toFixed(0)}%
+                    </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {s.is_demo && <DemoBadge label="Demo" />}
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                        s.status === 'won'
-                          ? 'bg-emerald-500/10 text-emerald-400'
-                          : 'bg-red-500/10 text-red-400'
-                      }`}
-                    >
-                      {s.status === 'won' ? (
-                        <CheckCircle2 className="h-3 w-3" />
-                      ) : (
-                        <XCircle className="h-3 w-3" />
-                      )}
-                      {s.status}
-                    </span>
-                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                      s.status === 'won'
+                        ? 'bg-emerald-500/10 text-emerald-400'
+                        : s.status === 'lost'
+                          ? 'bg-red-500/10 text-red-400'
+                          : 'bg-slate-500/10 text-slate-400'
+                    }`}
+                  >
+                    {s.status}
+                  </span>
                 </div>
               ))}
             </div>
           )}
-          <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
-            When the live collector is connected, verification happens automatically by matching
-            each signal's target period against the verified draw for that period.
-          </p>
         </div>
       </div>
     </div>
