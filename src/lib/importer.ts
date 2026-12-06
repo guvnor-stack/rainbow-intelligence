@@ -34,7 +34,6 @@ export interface ImportAudit {
 
 export const BALLS_PER_DRAW = 6;
 
-/** KuroSoft verified colour rule: count balls by n % 3, 49 is excluded. */
 export function colourTallies(balls: number[]) {
   let red = 0;
   let green = 0;
@@ -78,13 +77,12 @@ function buildParsed(drawId: string, balls: number[], drawTime: string | null): 
   };
 }
 
-/** Accepts "21,44,16,34,23,19" or [21,44,...] and returns up to 6 valid balls. */
 function extractBalls(raw: unknown): number[] {
   let arr: unknown[] = [];
   if (Array.isArray(raw)) arr = raw;
-  else if (typeof raw === 'string') arr = raw.split(/[,\s;|]+/);
+  else if (typeof raw === 'string') arr = raw.split(/[,\s;|\-]+/);
   else if (raw && typeof raw === 'object' && 'dr' in (raw as Record<string, unknown>)) {
-    arr = String((raw as Record<string, unknown>).dr ?? '').split(',');
+    arr = String((raw as Record<string, unknown>).dr ?? '').split(/[,\s;|\-]+/);
   }
   return arr
     .map((v) => parseInt(String(v).trim(), 10))
@@ -99,7 +97,7 @@ function pick(obj: Record<string, unknown>, keys: string[]): unknown {
   return undefined;
 }
 
-const ID_KEYS = ['id', 'draw_id', 'drawid', 'draw', 'period', 'period_id', 'draw number', 'drawno'];
+const ID_KEYS = ['id', 'draw_id', 'draw id', 'drawid', 'draw', 'period', 'period_id', 'draw number', 'drawno'];
 const BALL_KEYS = ['dr', 'balls', 'numbers', 'drawn', 'results', 'result', 'draw_numbers', 'six numbers'];
 const TIME_KEYS = ['timestamp', 'draw_time', 'date', 'datetime', 'draw_date', 'time', 'drawn_at'];
 
@@ -127,8 +125,6 @@ function rowToParsed(row: Record<string, unknown>): { parsed: ParsedDraw | null;
     const d = new Date(String(timeRaw));
     drawTime = Number.isNaN(d.getTime()) ? null : d.toISOString();
     if (drawTime === null) issues.push(`Unreadable timestamp: "${String(timeRaw)}"`);
-  } else {
-    issues.push('No timestamp column found — draw time will be blank');
   }
 
   const parsed = issues.every((i) => !i.startsWith('Missing') && !i.startsWith('Expected') && !i.startsWith('Unrecognised'))
@@ -156,7 +152,6 @@ function detectGaps(rows: AuditRow[]): { missingIds: string[]; gapCount: number 
   return { missingIds: missing, gapCount: missing.length };
 }
 
-/** Audit parsed rows against each other + existing DB draws (id-keyed). */
 export function auditRows(
   rawRows: Record<string, unknown>[],
   existing: Map<string, { balls: number[]; red: number; green: number; blue: number }>
@@ -194,7 +189,7 @@ export function auditRows(
       rows.push({
         parsed,
         rowStatus: same ? 'duplicate' : 'conflict',
-        issues: same ? ['Already exists in database (identical)'] : ['Draw ID exists in database with different results'],
+        issues: same ? ['Already exists in saved history (identical)'] : ['Draw ID exists with different results'],
         conflictDetail: same ? undefined : { existing: dbRow, incoming: parsed },
       });
       continue;
