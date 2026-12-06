@@ -1,5 +1,18 @@
 import { useEffect, useState, useCallback } from 'react';
-import { supabase } from './supabase';
+import {
+  STORE_EVENT,
+  getStoredBotStatus,
+  getStoredCheckpoint,
+  getStoredConflicts,
+  getStoredDraws,
+  getStoredImportJobs,
+  getStoredLogs,
+  getStoredNotificationSettings,
+  getStoredSignals,
+  getStoredSyncRuns,
+  syncKurosoftLive,
+} from './localStore';
+import { STRATEGIES_5 } from './strategiesEngine';
 import type {
   BotStatus,
   CollectionCheckpoint,
@@ -10,6 +23,7 @@ import type {
   Signal,
   Strategy,
   SyncRun,
+  SystemLog,
 } from './types';
 
 export interface KurosoftSyncResult {
@@ -23,8 +37,6 @@ export interface KurosoftSyncResult {
   latestLiveId?: string;
   error?: string;
 }
-
-export const KUROSOFT_SYNC_EVENT = 'kurosoft:synced';
 
 const syncState: {
   syncing: boolean;
@@ -46,31 +58,17 @@ function notifySyncListeners() {
   syncState.listeners.forEach((fn) => fn());
 }
 
-async function runKurosoftSync(limit = 30): Promise<KurosoftSyncResult | null> {
+async function runSync(limit = 30): Promise<KurosoftSyncResult | null> {
   if (syncState.syncing) return null;
   syncState.syncing = true;
   notifySyncListeners();
 
-  try {
-    const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/kurosoft-sync?limit=${limit}`;
-    const res = await fetch(apiUrl, {
-      headers: { Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-    });
-    const body = (await res.json()) as KurosoftSyncResult;
-    syncState.lastResult = body;
-    syncState.lastSyncAt = new Date();
-    if (body.ok && (body.inserted ?? 0) > 0) {
-      window.dispatchEvent(new CustomEvent(KUROSOFT_SYNC_EVENT, { detail: body }));
-    }
-    return body;
-  } catch (e) {
-    const errBody: KurosoftSyncResult = { ok: false, error: (e as Error).message };
-    syncState.lastResult = errBody;
-    return errBody;
-  } finally {
-    syncState.syncing = false;
-    notifySyncListeners();
-  }
+  const body = await syncKurosoftLive(limit);
+  syncState.lastResult = body;
+  syncState.lastSyncAt = new Date();
+  syncState.syncing = false;
+  notifySyncListeners();
+  return body;
 }
 
 export function useKurosoftAutoSync(intervalMs = 10000) {
@@ -82,9 +80,9 @@ export function useKurosoftAutoSync(intervalMs = 10000) {
     syncState.refCount += 1;
 
     if (syncState.refCount === 1) {
-      runKurosoftSync(30);
+      runSync(50);
       syncState.timer = setInterval(() => {
-        runKurosoftSync(30);
+        runSync(30);
       }, intervalMs);
     }
 
@@ -98,7 +96,7 @@ export function useKurosoftAutoSync(intervalMs = 10000) {
     };
   }, [intervalMs]);
 
-  const syncNow = useCallback((limit = 30) => runKurosoftSync(limit), []);
+  const syncNow = useCallback((limit = 30) => runSync(limit), []);
 
   return {
     syncing: syncState.syncing,
@@ -108,218 +106,85 @@ export function useKurosoftAutoSync(intervalMs = 10000) {
   };
 }
 
-export function useDraws(limit = 500) {
-  const [draws, setDraws] = useState<Draw[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    const { data, error: err } = await supabase
-      .from('draws')
-      .select('*')
-      .neq('origin', 'demo')
-      .order('period_id', { ascending: false })
-      .limit(limit);
-    if (err) setError(err.message);
-    else {
-      setDraws((data ?? []) as Draw[]);
-      setError(null);
-    }
-    setLoading(false);
-  }, [limit]);
-
+function useStoreSubscription(reloadFn: () => void) {
   useEffect(() => {
-    load();
-    const channel = supabase
-      .channel('draws-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'draws' }, () => load())
-      .subscribe();
-    const onSynced = () => load();
-    window.addEventListener(KUROSOFT_SYNC_EVENT, onSynced);
-    return () => {
-      supabase.removeChannel(channel);
-      window.removeEventListener(KUROSOFT_SYNC_EVENT, onSynced);
-    };
-  }, [load]);
+    reloadFn();
+    window.addEventListener(STORE_EVENT, reloadFn);
+    return () => window.removeEventListener(STORE_EVENT, reloadFn);
+  }, [reloadFn]);
+}
 
-  return { draws, loading, error, reload: load };
+export function useDraws(limit = 500) {
+  const [draws, setDraws] = useState<Draw[]>(() => getStoredDraws(limit));
+  const load = useCallback(() => setDraws(getStoredDraws(limit)), [limit]);
+  useStoreSubscription(load);
+  return { draws, loading: false, error: null as string | null, reload: load };
 }
 
 export function useSignals() {
-  const [signals, setSignals] = useState<Signal[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    const { data } = await supabase
-      .from('signals')
-      .select('*, strategy:strategies(name)')
-      .eq('is_demo', false)
-      .order('created_at', { ascending: false })
-      .limit(100);
-    setSignals((data ?? []) as Signal[]);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    load();
-    const channel = supabase
-      .channel('signals-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'signals' }, () => load())
-      .subscribe();
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [load]);
-
-  return { signals, loading, reload: load };
+  const [signals, setSignals] = useState<Signal[]>(() => getStoredSignals());
+  const load = useCallback(() => setSignals(getStoredSignals()), []);
+  useStoreSubscription(load);
+  return { signals, loading: false, reload: load };
 }
 
 export function useStrategies() {
-  const [strategies, setStrategies] = useState<Strategy[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    (async () => {
-      const { data } = await supabase
-        .from('strategies')
-        .select('*')
-        .eq('is_demo', false)
-        .order('created_at', { ascending: true });
-      setStrategies((data ?? []) as Strategy[]);
-      setLoading(false);
-    })();
-  }, []);
-
-  return { strategies, loading };
+  const strategies: Strategy[] = STRATEGIES_5.map((s) => ({
+    id: s.key,
+    name: `${s.game}: ${s.name}`,
+    description: s.ruleSummary,
+    enabled: true,
+    is_demo: false,
+    created_at: '',
+  }));
+  return { strategies, loading: false };
 }
 
 export function useNotificationSettings() {
-  const [settings, setSettings] = useState<NotificationSettings | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    const { data } = await supabase
-      .from('notification_settings')
-      .select('*')
-      .limit(1)
-      .maybeSingle();
-    setSettings(data);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  return { settings, loading, reload: load };
+  const [settings, setSettings] = useState<NotificationSettings>(() => getStoredNotificationSettings());
+  const load = useCallback(() => setSettings(getStoredNotificationSettings()), []);
+  useStoreSubscription(load);
+  return { settings, loading: false, reload: load };
 }
 
 export function useBotStatus() {
-  const [status, setStatus] = useState<BotStatus | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    const { data } = await supabase.from('bot_status').select('*').limit(1).maybeSingle();
-    setStatus(data);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    load();
-    const onSynced = () => load();
-    window.addEventListener(KUROSOFT_SYNC_EVENT, onSynced);
-    return () => window.removeEventListener(KUROSOFT_SYNC_EVENT, onSynced);
-  }, [load]);
-
-  return { status, loading };
+  const [status, setStatus] = useState<BotStatus>(() => getStoredBotStatus());
+  const load = useCallback(() => setStatus(getStoredBotStatus()), []);
+  useStoreSubscription(load);
+  return { status, loading: false };
 }
 
 export function useImportJobs() {
-  const [jobs, setJobs] = useState<ImportJob[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    const { data } = await supabase
-      .from('import_jobs')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(50);
-    setJobs((data ?? []) as ImportJob[]);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  return { jobs, loading, reload: load };
+  const [jobs, setJobs] = useState<ImportJob[]>(() => getStoredImportJobs());
+  const load = useCallback(() => setJobs(getStoredImportJobs()), []);
+  useStoreSubscription(load);
+  return { jobs, loading: false, reload: load };
 }
 
 export function useSyncRuns() {
-  const [runs, setRuns] = useState<SyncRun[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    const { data } = await supabase
-      .from('sync_runs')
-      .select('*')
-      .order('started_at', { ascending: false })
-      .limit(20);
-    setRuns((data ?? []) as SyncRun[]);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    load();
-    const onSynced = () => load();
-    window.addEventListener(KUROSOFT_SYNC_EVENT, onSynced);
-    return () => window.removeEventListener(KUROSOFT_SYNC_EVENT, onSynced);
-  }, [load]);
-
-  return { runs, loading, reload: load };
+  const [runs, setRuns] = useState<SyncRun[]>(() => getStoredSyncRuns());
+  const load = useCallback(() => setRuns(getStoredSyncRuns()), []);
+  useStoreSubscription(load);
+  return { runs, loading: false, reload: load };
 }
 
 export function useCheckpoint() {
-  const [checkpoint, setCheckpoint] = useState<CollectionCheckpoint | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    const { data } = await supabase
-      .from('collection_checkpoints')
-      .select('*')
-      .limit(1)
-      .maybeSingle();
-    setCheckpoint(data);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    load();
-    const onSynced = () => load();
-    window.addEventListener(KUROSOFT_SYNC_EVENT, onSynced);
-    return () => window.removeEventListener(KUROSOFT_SYNC_EVENT, onSynced);
-  }, [load]);
-
-  return { checkpoint, loading, reload: load };
+  const [checkpoint, setCheckpoint] = useState<CollectionCheckpoint | null>(() => getStoredCheckpoint());
+  const load = useCallback(() => setCheckpoint(getStoredCheckpoint()), []);
+  useStoreSubscription(load);
+  return { checkpoint, loading: false, reload: load };
 }
 
 export function useConflicts() {
-  const [conflicts, setConflicts] = useState<DrawConflict[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [conflicts, setConflicts] = useState<DrawConflict[]>(() => getStoredConflicts());
+  const load = useCallback(() => setConflicts(getStoredConflicts()), []);
+  useStoreSubscription(load);
+  return { conflicts, loading: false, reload: load };
+}
 
-  const load = useCallback(async () => {
-    const { data } = await supabase
-      .from('draw_conflicts')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(50);
-    setConflicts((data ?? []) as DrawConflict[]);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  return { conflicts, loading, reload: load };
+export function useSystemLogs() {
+  const [logs, setLogs] = useState<SystemLog[]>(() => getStoredLogs());
+  const load = useCallback(() => setLogs(getStoredLogs()), []);
+  useStoreSubscription(load);
+  return { logs, loading: false, reload: load };
 }
