@@ -1,8 +1,7 @@
 import { Flame, Timer } from 'lucide-react';
 import { useDraws } from '@/lib/hooks';
-import { analyseStreaks, COLOUR_HEX } from '@/lib/analytics';
-import type { Colour } from '@/lib/types';
-import { ColourDot, DemoBadge, EmptyState, PageHeader, SourceNotice, StatCard } from '@/components/ui';
+import { analyseStreaks, COLOUR_HEX, drawWinColour } from '@/lib/analytics';
+import { ColourDot, EmptyState, LiveBadge, PageHeader, StatCard } from '@/components/ui';
 
 export default function StreakMonitor() {
   const { draws, loading } = useDraws(240);
@@ -12,13 +11,9 @@ export default function StreakMonitor() {
     <div>
       <PageHeader
         title="Streak Monitor"
-        subtitle="Consecutive colour run tracking and history"
-        right={<DemoBadge />}
+        subtitle="Consecutive winning-colour run tracking on live draws"
+        right={<LiveBadge label="Live Streaks" />}
       />
-
-      <div className="mb-5">
-        <SourceNotice />
-      </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
         <StatCard
@@ -40,19 +35,14 @@ export default function StreakMonitor() {
           value={longest ? `${longest.length}x` : '—'}
           sub={longest ? `${longest.colour} within window` : 'No data'}
         />
-        <StatCard
-          label="Alert threshold"
-          value="4+"
-          sub="Streaks of 4 or more flagged"
-        />
+        <StatCard label="Alert threshold" value="4+" sub="Streaks of 4 or more flagged" />
       </div>
 
       {current && current.length >= 4 && (
         <div className="mt-4 flex items-start gap-2 rounded-xl border border-orange-500/30 bg-orange-500/10 px-3 py-2.5 text-xs text-orange-300">
           <Flame className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            Long streak detected: {current.colour} has hit {current.length} rounds in a row —
-            historically a continuation/break decision point.
+            Long streak detected: {current.colour} has hit {current.length} rounds in a row.
           </span>
         </div>
       )}
@@ -84,19 +74,22 @@ export default function StreakMonitor() {
         </div>
 
         <div className="card p-4">
-          <h2 className="mb-3 font-display text-sm font-semibold text-white">Live run (newest first)</h2>
+          <h2 className="mb-3 font-display text-sm font-semibold text-white">Live run (newest on right)</h2>
           <div className="flex flex-wrap gap-1.5">
-            {[...draws].slice(0, 40).reverse().map((d) => (
-              <span
-                key={d.id}
-                className="h-6 w-6 rounded-md"
-                style={{ backgroundColor: COLOUR_HEX[d.colour as Colour] ?? '#334155' }}
-                title={`${d.period_id} — ${d.colour} ${d.number}`}
-              />
-            ))}
+            {[...draws].slice(0, 40).reverse().map((d) => {
+              const wc = drawWinColour(d);
+              return (
+                <span
+                  key={d.id}
+                  className="h-6 w-6 rounded-md"
+                  style={{ backgroundColor: COLOUR_HEX[wc] ?? '#64748b' }}
+                  title={`#${d.period_id} — ${wc}`}
+                />
+              );
+            })}
           </div>
           <p className="mt-3 text-xs text-slate-500">
-            Each block is one round. Blocks of the same colour in a row form a streak.
+            Red/Green/Blue blocks show winning colour; grey blocks are tied Draw rounds.
           </p>
         </div>
       </div>
