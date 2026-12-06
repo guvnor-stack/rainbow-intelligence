@@ -1,8 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Cpu, Server, TerminalSquare } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
-import { useBotStatus } from '@/lib/hooks';
-import type { SystemLog } from '@/lib/types';
+import { useBotStatus, useSystemLogs } from '@/lib/hooks';
 import { EmptyState, PageHeader, StatCard } from '@/components/ui';
 
 const LEVEL_STYLE: Record<string, string> = {
@@ -16,25 +14,12 @@ const LEVEL_FILTERS = ['all', 'info', 'warn', 'error'] as const;
 
 export default function SystemPage() {
   const { status: bot } = useBotStatus();
-  const [logs, setLogs] = useState<SystemLog[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { logs } = useSystemLogs();
   const [filter, setFilter] = useState<(typeof LEVEL_FILTERS)[number]>('all');
-
-  useEffect(() => {
-    (async () => {
-      const { data } = await supabase
-        .from('system_logs')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(80);
-      setLogs((data ?? []) as SystemLog[]);
-      setLoading(false);
-    })();
-  }, []);
 
   const shown = logs.filter((l) => filter === 'all' || l.level === filter);
   const heartbeatAge = bot?.last_heartbeat
-    ? Math.round((Date.now() - new Date(bot.last_heartbeat).getTime()) / 60000)
+    ? Math.round((Date.now() - new Date(bot.last_heartbeat).getTime()) / 1000)
     : null;
 
   return (
@@ -58,10 +43,13 @@ export default function SystemPage() {
               {bot?.status ?? 'online'}
             </span>
           }
-          sub="KuroSoft 10s Edge Sync"
+          sub="KuroSoft 10s Direct Sync"
         />
-        <StatCard label="Last heartbeat" value={heartbeatAge === null ? 'Just now' : `${heartbeatAge}m ago`} />
-        <StatCard label="Version" value={bot?.version ?? 'kurosoft-sync-2.0'} />
+        <StatCard
+          label="Last heartbeat"
+          value={heartbeatAge === null ? 'Just now' : `${heartbeatAge}s ago`}
+        />
+        <StatCard label="Version" value={bot?.version ?? 'kurosoft-browser-10s'} />
         <StatCard label="Log lines" value={logs.length} sub="Recent buffer" />
       </div>
 
@@ -74,10 +62,10 @@ export default function SystemPage() {
             <div className="flex items-start gap-2.5 rounded-xl border border-ink-700/60 bg-ink-850 p-3">
               <Server className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
               <div>
-                <p className="font-medium text-slate-200">KuroSoft Edge Collector (10s Poll)</p>
+                <p className="font-medium text-slate-200">KuroSoft Direct Collector (10s Poll)</p>
                 <p className="mt-0.5 leading-relaxed text-slate-400">
-                  Connected via Supabase Edge Function (kurosoft-sync), polling KuroSoft every 10 seconds
-                  and storing verified draws automatically.
+                  Runs directly in your browser + `/api/49ja-draws`, polling KuroSoft every 10 seconds
+                  with no Supabase account required.
                 </p>
               </div>
             </div>
@@ -109,9 +97,7 @@ export default function SystemPage() {
               ))}
             </div>
           </div>
-          {loading ? (
-            <p className="text-sm text-slate-500">Loading logs...</p>
-          ) : shown.length === 0 ? (
+          {shown.length === 0 ? (
             <EmptyState message="No log lines for this filter." />
           ) : (
             <div className="max-h-80 space-y-1 overflow-y-auto rounded-xl bg-ink-950/60 p-3 font-mono text-[11px] leading-relaxed">
