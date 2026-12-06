@@ -1,19 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Bell, BellOff, Save } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
 import { useNotificationSettings } from '@/lib/hooks';
+import { saveNotificationSettings } from '@/lib/localStore';
 import type { NotificationSettings } from '@/lib/types';
-import { EmptyState, PageHeader } from '@/components/ui';
+import { PageHeader } from '@/components/ui';
 
 const TOGGLES: { key: keyof NotificationSettings; label: string; hint: string }[] = [
-  { key: 'notify_new_signal', label: 'New signal', hint: 'Message when a signal is generated' },
-  { key: 'notify_win', label: 'Signal won', hint: 'Message when a signal is verified as a win' },
-  { key: 'notify_loss', label: 'Signal lost', hint: 'Message when a signal is verified as a loss' },
-  { key: 'notify_streak_alert', label: 'Streak alerts', hint: 'Message when a long streak is detected' },
+  { key: 'notify_new_signal', label: 'New signal', hint: 'Alert when a signal is tracked' },
+  { key: 'notify_win', label: 'Signal won', hint: 'Alert when a signal is verified as a win' },
+  { key: 'notify_loss', label: 'Signal lost', hint: 'Alert when a signal is verified as a loss' },
+  { key: 'notify_streak_alert', label: 'Streak alerts', hint: 'Alert when a 4+ colour streak is detected' },
 ];
 
 export default function DiscordSettings() {
-  const { settings, loading, reload } = useNotificationSettings();
+  const { settings, reload } = useNotificationSettings();
   const [webhookUrl, setWebhookUrl] = useState('');
   const [toggles, setToggles] = useState({
     notify_new_signal: true,
@@ -22,7 +22,6 @@ export default function DiscordSettings() {
     notify_streak_alert: true,
   });
   const [enabled, setEnabled] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,47 +38,36 @@ export default function DiscordSettings() {
     }
   }, [settings]);
 
-  async function save() {
-    setSaving(true);
+  function save() {
     setError(null);
     if (webhookUrl && !webhookUrl.startsWith('https://discord.com/api/webhooks/')) {
       setError('Please paste a valid Discord webhook URL (starts with https://discord.com/api/webhooks/).');
-      setSaving(false);
       return;
     }
-    const row = {
+    saveNotificationSettings({
+      id: settings?.id ?? 'local-notify',
       webhook_url: webhookUrl || null,
       enabled: enabled && !!webhookUrl,
       ...toggles,
       updated_at: new Date().toISOString(),
-    };
-    const { error: err } = settings
-      ? await supabase.from('notification_settings').update(row).eq('id', settings.id)
-      : await supabase.from('notification_settings').insert(row);
-    if (err) setError(err.message);
-    else {
-      setSavedMsg('Notification settings saved.');
-      await reload();
-      setTimeout(() => setSavedMsg(null), 2500);
-    }
-    setSaving(false);
+    });
+    reload();
+    setSavedMsg('Notification settings saved.');
+    setTimeout(() => setSavedMsg(null), 2500);
   }
-
-  if (loading) return <EmptyState message="Loading settings..." />;
 
   return (
     <div>
       <PageHeader
         title="Discord Notifications"
-        subtitle="Push signals and results to your Discord channel"
+        subtitle="Configure Discord channel alerts for signals and streaks"
       />
 
       <div className="max-w-2xl space-y-4">
         <div className="card p-4">
           <label className="text-sm font-medium text-slate-200">Discord webhook URL</label>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
-            In Discord: Server Settings → Integrations → Webhooks → New Webhook → Copy URL. The
-            worker posts messages to this URL. Stored securely and only used server-side.
+            In Discord: Server Settings → Integrations → Webhooks → New Webhook → Copy URL.
           </p>
           <input
             className="input-dark mt-3 font-mono text-xs"
@@ -100,7 +88,7 @@ export default function DiscordSettings() {
               )}
               <div>
                 <p className="text-sm font-medium text-white">Notifications enabled</p>
-                <p className="text-[11px] text-slate-500">Master switch for all Discord messages</p>
+                <p className="text-[11px] text-slate-500">Master switch for Discord alerts</p>
               </div>
             </div>
             <button
@@ -154,8 +142,8 @@ export default function DiscordSettings() {
           </p>
         )}
 
-        <button className="btn-primary w-full sm:w-auto" onClick={save} disabled={saving}>
-          <Save className="h-4 w-4" /> {saving ? 'Saving...' : 'Save settings'}
+        <button className="btn-primary w-full sm:w-auto" onClick={save}>
+          <Save className="h-4 w-4" /> Save settings
         </button>
       </div>
     </div>
