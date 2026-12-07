@@ -60,46 +60,86 @@ async function extractXlsx(file: File): Promise<ExtractResult> {
   return { rows, warnings };
 }
 
-/** Minimal PDF text extraction: pull text items per page, then parse lines
- *  containing a draw id followed by six numbers. pdfjs is loaded from CDN
- *  because it needs a worker; we use the legacy build without worker. */
+function findSixBalls(text: string): number[] | null {
+  const cleaned = text
+    .replace(/\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/g, ' ')
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ');
+
+  const seqMatch = cleaned.match(
+    /(?:^|[^\d])([1-9]|[1-4]\d)(?:\s*[-,|/\s]\s*([1-9]|[1-4]\d)){5}(?=$|[^\d])/
+  );
+  if (seqMatch) {
+    const nums = seqMatch[0]
+      .match(/\d{1,2}/g)
+      ?.map(Number)
+      .filter((n) => n >= 1 && n <= 49);
+    if (nums && nums.length === 6 && new Set(nums).size === 6) {
+      return nums;
+    }
+  }
+  return null;
+}
+
 async function extractPdf(file: File): Promise<ExtractResult> {
   const pdfjs = await import('pdfjs-dist');
-  pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.117/build/pdf.worker.min.mjs';
+  const ver = (pdfjs as { version?: string }).version || '6.5.438';
+  pdfjs.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${ver}/build/pdf.worker.min.mjs`;
 
   const buf = await file.arrayBuffer();
   const doc = await pdfjs.getDocument({ data: buf }).promise;
   const rows: Record<string, unknown>[] = [];
   const warnings: string[] = [];
+  const sampleLines: string[] = [];
 
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p);
     const content = await page.getTextContent();
     const lineMap = new Map<number, { x: number; str: string }[]>();
+
     for (const item of content.items) {
-      if (!('str' in item) || !item.str.trim()) continue;
+      if (!('str' in item) || !('transform' in item) || !item.str.trim()) continue;
       const tr = item.transform as number[];
-      const y = Math.round(tr[5]);
+      const y = Math.round(tr[5] / 3) * 3;
       const arr = lineMap.get(y) ?? [];
       arr.push({ x: tr[4], str: item.str });
       lineMap.set(y, arr);
     }
-    const lines = [...lineMap.values()]
-      .map((parts) => parts.sort((a, b) => a.x - b.x).map((s) => s.str).join(' ').trim())
+
+    const lines = [...lineMap.entries()]
+      .sort((a, b) => b[0] - a[0])
+      .map(([, parts]) => parts.sort((a, b) => a.x - b.x).map((s) => s.str).join(' ').trim())
       .filter(Boolean);
 
+    if (sampleLines.length < 3) sampleLines.push(...lines.slice(0, 3 - sampleLines.length));
+
+    let pendingId: string | null = null;
     for (const line of lines) {
-      const m = line.match(/(\d{4,12})[^0-9]{0,40}((?:\d{1,2}[^\d]{1,4}){5,7}\d{1,2})/);
-      if (m) {
-        const balls = m[2].match(/\d{1,2}/g)?.map(Number).filter((n) => n >= 1 && n <= 49).slice(0, 6) ?? [];
-        if (balls.length === 6) {
-          rows.push({ id: m[1], dr: balls.join(',') });
+      const idMatch = line.match(/\b(\d{5,12})\b/) || line.match(/\b(\d{4})\b/);
+      const id = idMatch ? idMatch[1] : null;
+      const afterId = id && idMatch ? line.slice((idMatch.index ?? 0) + id.length) : line;
+      const balls = findSixBalls(afterId);
+
+      if (id && balls) {
+        rows.push({ id, dr: balls.join(',') });
+        pendingId = null;
+      } else if (id && !balls) {
+        pendingId = id;
+      } else if (!id && pendingId) {
+        const nextBalls = findSixBalls(line);
+        if (nextBalls) {
+          rows.push({ id: pendingId, dr: nextBalls.join(',') });
+          pendingId = null;
         }
       }
     }
   }
+
   if (rows.length === 0) {
-    warnings.push('No draw-like rows (ID followed by 6 numbers) were found in the PDF.');
+    warnings.push(
+      sampleLines.length === 0
+        ? 'No readable text found in PDF (if it is a scanned screenshot/image PDF, export as CSV or text-based PDF instead).'
+        : `No draw rows matched. Sample text read from PDF: "${sampleLines.join(' | ')}"`
+    );
   }
   return { rows, warnings };
 }
@@ -112,7 +152,11 @@ export function feedRowToParsed(row: {
 }): ParsedDraw | null {
   const balls = Array.isArray(row.numbers)
     ? row.numbers.map(Number).filter((n) => n >= 1 && n <= 49).slice(0, 6)
-    : String(row.dr ?? '').split(',').map((s) => parseInt(s, 10)).filter((n) => n >= 1 && n <= 49).slice(0, 6);
+    : String(row.dr ?? '')
+        .split(',')
+        .map((s) => parseInt(s, 10))
+        .filter((n) => n >= 1 && n <= 49)
+        .slice(0, 6);
   if (!/^\d{4,12}$/.test(String(row.id)) || balls.length !== 6) return null;
   const t = { red: 0, green: 0, blue: 0 };
   for (const n of balls) {
