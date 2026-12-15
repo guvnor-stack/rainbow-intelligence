@@ -2,3 +2,6 @@ project_id = "49ja-rainbow-intelligence"
 
 [functions.kurosoft-sync]
 verify_jwt = false
+
+[functions.discord-alert]
+verify_jwt = false
