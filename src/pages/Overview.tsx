@@ -24,10 +24,10 @@ function RecentDrawStrip({ draws }: { draws: ReturnType<typeof useDraws>['draws'
     <div className="card p-4">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="font-display text-sm font-semibold text-white">Latest live draws</h2>
-        <LiveBadge label="10s Auto-Sync" />
+        <LiveBadge label="15s Auto-Sync" />
       </div>
       {recent.length === 0 ? (
-        <p className="text-xs text-slate-500">Syncing live draws from KuroSoft...</p>
+        <p className="text-xs text-slate-500">Waiting for verified draws in Supabase...</p>
       ) : (
         <div className="flex gap-2 overflow-x-auto pb-1">
           {recent.map((d) => (
@@ -79,10 +79,10 @@ export default function Overview() {
                   bot?.status === 'online' ? 'bg-emerald-500' : 'bg-amber-400'
                 }`}
               />
-              {bot?.status ?? 'active'}
+              {bot?.status ?? 'online'}
             </span>
           }
-          sub="KuroSoft 10s sync"
+          sub="Supabase Sync"
         />
         <StatCard
           label="Signal win rate"
@@ -135,12 +135,12 @@ export default function Overview() {
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-display text-sm font-semibold text-white">Latest live signals</h2>
             <Link to="/strategies" className="text-xs font-semibold text-blue-400 hover:text-blue-300">
-              Open 5 Strategies →
+              Open Strategies →
             </Link>
           </div>
           {signals.length === 0 ? (
             <p className="text-sm text-slate-500">
-              No tracked signals yet. Generate live picks from Signal Generation.
+              No tracked signals yet. Configure your strategies to generate live signals.
             </p>
           ) : (
             <div className="space-y-2">
@@ -183,7 +183,7 @@ export default function Overview() {
                 <Radio className="h-3.5 w-3.5" /> Collector
               </p>
               <p className="mt-1 text-sm font-semibold capitalize text-slate-200">
-                {bot?.status ?? 'online (10s)'}
+                {bot?.status ?? 'online'}
               </p>
             </div>
             <div className="rounded-xl border border-ink-700/60 bg-ink-850 p-3">
@@ -193,9 +193,9 @@ export default function Overview() {
               <p className="mt-1 text-sm font-semibold text-slate-200">{accuracy.total} tracked</p>
             </div>
             <div className="col-span-2 rounded-xl border border-ink-700/60 bg-ink-850 p-3">
-              <p className="text-[11px] text-slate-500">Feed Status</p>
+              <p className="text-[11px] text-slate-500">Database Status</p>
               <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                {bot?.notes ?? 'KuroSoft 10-second live sync active.'}
+                {bot?.notes ?? 'Supabase live persistence active.'}
               </p>
             </div>
           </div>
