@@ -8,17 +8,10 @@ import {
   FileText,
   Upload,
 } from 'lucide-react';
-import { useDraws, useImportJobs } from '@/lib/hooks';
-import {
-  addDrawsToStore,
-  addImportJob,
-  addSystemLog,
-  getStoredCheckpoint,
-  saveCheckpoint,
-} from '@/lib/localStore';
+import { useDraws, useImportJobs, useCheckpoint } from '@/lib/hooks';
+import { addSystemLog, createImportJob, updateCheckpoint, upsertDraws } from '@/lib/db';
 import { auditRows, type AuditRow, type ImportAudit } from '@/lib/importer';
 import { detectFileKind, extractRows, type FileKind } from '@/lib/fileExtract';
-import type { Draw } from '@/lib/types';
 import { COLOUR_HEX } from '@/lib/analytics';
 import { EmptyState, PageHeader } from '@/components/ui';
 
@@ -53,6 +46,7 @@ function Balls({ balls }: { balls: number[] }) {
 export default function HistoricalImport() {
   const { draws, reload: reloadDraws } = useDraws(5000);
   const { jobs, reload: reloadJobs } = useImportJobs();
+  const { checkpoint } = useCheckpoint();
   const fileRef = useRef<HTMLInputElement>(null);
   const [phase, setPhase] = useState<Phase>('idle');
   const [file, setFile] = useState<File | null>(null);
@@ -63,12 +57,12 @@ export default function HistoricalImport() {
 
   const existingMap = new Map<string, { balls: number[]; red: number; green: number; blue: number }>();
   for (const d of draws) {
-    if (d.balls && d.red_count !== null) {
+    if (d.balls && d.balls.length === 6) {
       existingMap.set(d.period_id, {
         balls: d.balls,
         red: d.red_count,
-        green: d.green_count ?? 0,
-        blue: d.blue_count ?? 0,
+        green: d.green_count,
+        blue: d.blue_count,
       });
     }
   }
@@ -98,88 +92,60 @@ export default function HistoricalImport() {
     [draws]
   );
 
-  function confirmImport() {
+  async function confirmImport() {
     if (!audit || !file) return;
     setPhase('saving');
     try {
-      const nowIso = new Date().toISOString();
-      const jobId = `job-${Date.now()}`;
       const newRows = audit.rows.filter((r) => r.rowStatus === 'new' && r.parsed);
+      const jobId = await createImportJob({
+        filename: file.name,
+        file_type: (detectFileKind(file) ?? 'csv') as FileKind,
+        file_size: file.size,
+        total_rows: audit.summary.total,
+        new_rows: audit.summary.valid,
+        duplicate_rows: audit.summary.duplicates,
+        conflict_rows: audit.summary.conflicts,
+        review_rows: audit.summary.review,
+        missing_gap_count: audit.summary.missingGapCount,
+      });
 
-      const drawRows: Draw[] = newRows.map((r) => {
+      const drawRows = newRows.map((r) => {
         const p = r.parsed!;
         return {
-          id: `imp-${p.draw_id}`,
           period_id: p.draw_id,
-          game_type: '49ja',
           draw_time: p.draw_time,
-          number: null,
-          colour: null,
-          is_big: p.total >= 152,
-          source: 'live',
-          origin: 'imported',
           balls: p.balls,
           red_count: p.red_count,
           green_count: p.green_count,
           blue_count: p.blue_count,
           total: p.total,
+          origin: 'imported' as const,
           import_job_id: jobId,
-          conflict_note: null,
-          source_url: null,
-          verified: true,
-          verified_at: nowIso,
-          created_at: nowIso,
         };
       });
 
-      const inserted = addDrawsToStore(drawRows);
-
-      addImportJob({
-        id: jobId,
-        filename: file.name,
-        file_type: (detectFileKind(file) ?? 'csv') as FileKind,
-        file_size: file.size,
-        storage_path: null,
-        status: 'imported',
-        total_rows: audit.summary.total,
-        new_rows: inserted,
-        duplicate_rows: audit.summary.duplicates,
-        conflict_rows: audit.summary.conflicts,
-        review_rows: audit.summary.review,
-        missing_gap_count: audit.summary.missingGapCount,
-        notes: null,
-        created_at: nowIso,
-        confirmed_at: nowIso,
-      });
+      const inserted = await upsertDraws(drawRows);
 
       if (drawRows.length > 0) {
         const maxImportedId = drawRows.reduce(
           (m, d) => (Number(d.period_id) > Number(m) ? d.period_id : m),
           drawRows[0].period_id
         );
-        const cp = getStoredCheckpoint();
-        if (!cp?.checkpoint_draw_id || Number(maxImportedId) > Number(cp.checkpoint_draw_id)) {
-          saveCheckpoint({
-            id: 'local-cp',
-            historical_started: true,
-            checkpoint_draw_id: maxImportedId,
-            checkpoint_source: `import:${file.name}`,
-            updated_at: nowIso,
-          });
+        if (!checkpoint?.checkpoint_draw_id || Number(maxImportedId) > Number(checkpoint.checkpoint_draw_id)) {
+          await updateCheckpoint(maxImportedId, `import:${file.name}`);
         }
       }
 
-      addSystemLog('info', 'collector', `Imported ${inserted} draws from "${file.name}".`);
+      await addSystemLog('info', 'collector', `Imported ${inserted} draws from "${file.name}" into Supabase.`);
       if (audit.summary.missingGapCount > 0) {
-        addSystemLog(
+        await addSystemLog(
           'warn',
           'collector',
           `Import "${file.name}": ${audit.summary.missingGapCount} missing draw ID(s) detected in range.`
         );
       }
 
-      reloadDraws();
-      reloadJobs();
+      await Promise.all([reloadDraws(), reloadJobs()]);
       setPhase('done');
     } catch (e) {
       setErrorMsg(`Import failed: ${(e as Error).message}`);
@@ -201,7 +167,7 @@ export default function HistoricalImport() {
     <div>
       <PageHeader
         title="Historical Data Import"
-        subtitle="Upload your 49ja CSV, Excel or PDF reports — saved directly in your browser and merged with 10s live draws"
+        subtitle="Upload your 49ja CSV, Excel or PDF reports — saved permanently into Supabase"
       />
 
       {phase === 'idle' && (
@@ -218,8 +184,8 @@ export default function HistoricalImport() {
             Drop your 49ja CSV / Excel / PDF file here
           </p>
           <p className="max-w-md text-xs leading-relaxed text-slate-400">
-            Works directly with your exported 49ja CSVs (`Draw ID,Balls,...`). All draws are validated,
-            deduplicated, and stored right away for instant 5-strategy backtesting.
+            Works directly with exported 49ja CSVs (`Draw ID,Balls,...`). All draws are validated,
+            deduplicated, and saved to Supabase permanently.
           </p>
           <input
             ref={fileRef}
@@ -284,7 +250,7 @@ export default function HistoricalImport() {
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-3 text-sm text-emerald-300">
               <span className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
-                Import complete: {audit.summary.valid} new draws saved and ready across all strategies.
+                Import complete: {audit.summary.valid} new draws saved permanently to Supabase.
               </span>
               <button className="btn-ghost !py-1.5 text-xs" onClick={reset}>
                 Import another file
@@ -293,7 +259,7 @@ export default function HistoricalImport() {
           ) : (
             <div className="mt-5 flex flex-wrap gap-3">
               <button className="btn-primary" onClick={confirmImport} disabled={phase === 'saving' || audit.summary.valid === 0}>
-                {phase === 'saving' ? 'Importing...' : `Confirm import of ${audit.summary.valid} new draws`}
+                {phase === 'saving' ? 'Saving to Supabase...' : `Confirm import of ${audit.summary.valid} new draws`}
               </button>
               <button className="btn-ghost" onClick={reset} disabled={phase === 'saving'}>
                 Cancel
