@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { CheckCircle2, Sparkles, Zap } from 'lucide-react';
 import { useDraws, useSignals } from '@/lib/hooks';
-import { addSystemLog, saveSignalToStore } from '@/lib/localStore';
-import { STRATEGIES_5, simulateStrategy5, type LivePickSignal } from '@/lib/strategiesEngine';
-import type { Prediction, Signal } from '@/lib/types';
+import { addSystemLog, createSignal } from '@/lib/db';
+import { STRATEGIES, simulateStrategy, type LivePickSignal } from '@/lib/strategiesEngine';
+import type { Signal } from '@/lib/types';
 import { EmptyState, LiveBadge, PageHeader } from '@/components/ui';
 
 export default function SignalGeneration() {
@@ -18,28 +18,24 @@ export default function SignalGeneration() {
       : `NEXT-${Date.now()}`;
 
   const proposals =
-    draws.length >= 20
-      ? STRATEGIES_5.map((meta) => ({
+    STRATEGIES.length > 0 && draws.length >= 20
+      ? STRATEGIES.map((meta) => ({
           meta,
-          sim: simulateStrategy5(meta.key, draws, 50000, 100, 'best'),
+          sim: simulateStrategy(meta.key, draws, 50000, 100, 'best'),
         }))
       : [];
 
-  function saveSignal(metaKey: string, metaName: string, sig: LivePickSignal, confidence: number) {
+  async function saveSignal(metaKey: string, metaName: string, sig: LivePickSignal, confidence: number) {
     const fullLabel = `${metaName}: ${sig.pickText}`;
-    saveSignalToStore({
-      id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    await createSignal({
       strategy_id: metaKey,
       period_id: nextPeriod,
-      prediction: fullLabel as unknown as Prediction,
+      prediction: fullLabel,
       confidence: Math.round(confidence),
-      status: 'pending',
-      is_demo: false,
-      created_at: new Date().toISOString(),
-      strategy: { name: metaName },
+      metadata: sig.metadata ?? {},
     });
-    addSystemLog('info', 'signal-engine', `Tracked signal for #${nextPeriod}: ${fullLabel}`);
-    reload();
+    await addSystemLog('info', 'signal-engine', `Tracked signal for #${nextPeriod}: ${fullLabel}`);
+    await reload();
     setSaved(fullLabel);
     setTimeout(() => setSaved(null), 2500);
   }
@@ -48,17 +44,19 @@ export default function SignalGeneration() {
     <div>
       <PageHeader
         title="Signal Generation"
-        subtitle={`Live next-draw signals for #${nextPeriod} across your 5 49ja strategies`}
-        right={<LiveBadge label="Live Engine (10s)" />}
+        subtitle={`Live next-draw signals for #${nextPeriod}`}
+        right={<LiveBadge label="Supabase Engine" />}
       />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="card p-4">
           <h2 className="mb-3 flex items-center gap-2 font-display text-sm font-semibold text-white">
-            <Sparkles className="h-4 w-4 text-blue-400" /> Live 5-Strategy Proposals
+            <Sparkles className="h-4 w-4 text-blue-400" /> Live Strategy Proposals
           </h2>
-          {proposals.length === 0 ? (
-            <EmptyState message="Need at least 20 verified draws (wait 10s for KuroSoft sync or upload a CSV in Import History)." />
+          {STRATEGIES.length === 0 ? (
+            <EmptyState message="All previous strategies have been removed. Add your new strategies to generate live signals here." />
+          ) : proposals.length === 0 ? (
+            <EmptyState message="Need at least 20 verified draws in Supabase to generate signals." />
           ) : (
             <div className="space-y-3">
               {proposals.map(({ meta, sim }) => (
@@ -68,7 +66,7 @@ export default function SignalGeneration() {
                       {meta.game} — {meta.name}
                     </span>
                     <span className="font-mono text-xs text-emerald-400">
-                      {meta.cycleWinPct}% cycle
+                      {meta.cycleWinPct}% target
                     </span>
                   </div>
                   <p className="mt-1.5 font-mono text-sm font-semibold text-amber-300">
