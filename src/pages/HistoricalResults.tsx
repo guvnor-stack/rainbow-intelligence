@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Download, Search } from 'lucide-react';
 import { useDraws } from '@/lib/hooks';
 import { DrawBalls, DrawColourPill, EmptyState, LiveBadge, OriginBadge, PageHeader } from '@/components/ui';
 import { COLOURS, drawWinColour } from '@/lib/analytics';
 import type { Colour } from '@/lib/types';
 
 export default function HistoricalResults() {
-  const { draws, loading, error } = useDraws(500);
+  const { draws, loading, error } = useDraws(5000);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | Colour>('all');
 
@@ -18,12 +18,51 @@ export default function HistoricalResults() {
     });
   }, [draws, filter, query]);
 
+  function exportCsv() {
+    if (filtered.length === 0) return;
+    const header = 'draw_id,draw_time,b1,b2,b3,b4,b5,b6,sum,win_colour,origin';
+    const rows = filtered.map((d) => {
+      const b = d.balls ?? [];
+      return [
+        d.period_id,
+        d.draw_time ?? '',
+        b[0] ?? '',
+        b[1] ?? '',
+        b[2] ?? '',
+        b[3] ?? '',
+        b[4] ?? '',
+        b[5] ?? '',
+        d.total ?? '',
+        drawWinColour(d),
+        d.origin,
+      ].join(',');
+    });
+    const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `49ja_draws_${filtered.length}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div>
       <PageHeader
         title="Historical Results"
-        subtitle="Every verified draw, newest first"
-        right={<LiveBadge label={`${draws.length} verified draws`} />}
+        subtitle="Every verified draw in Supabase, newest first"
+        right={
+          <div className="flex items-center gap-2">
+            <LiveBadge label={`${draws.length} saved draws`} />
+            <button
+              className="btn-ghost !py-2 text-xs"
+              onClick={exportCsv}
+              disabled={filtered.length === 0}
+            >
+              <Download className="h-3.5 w-3.5" /> Save CSV
+            </button>
+          </div>
+        }
       />
 
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -60,7 +99,7 @@ export default function HistoricalResults() {
       )}
 
       {loading ? (
-        <EmptyState message="Loading draws..." />
+        <EmptyState message="Loading draws from Supabase..." />
       ) : filtered.length === 0 ? (
         <EmptyState message="No draws match your filters." />
       ) : (
@@ -79,7 +118,7 @@ export default function HistoricalResults() {
               </thead>
               <tbody>
                 {filtered.slice(0, 150).map((d) => {
-                  const sum = d.total ?? (d.balls ? d.balls.reduce((a, b) => a + b, 0) : null);
+                  const sum = d.total;
                   return (
                     <tr
                       key={d.id}
@@ -103,7 +142,7 @@ export default function HistoricalResults() {
                         <DrawColourPill draw={d} />
                       </td>
                       <td className="px-4 py-2.5 font-mono text-xs text-slate-300">
-                        {sum !== null ? `${sum} (${sum <= 148 ? 'Lo' : sum <= 151 ? 'Mid' : 'Hi'})` : '—'}
+                        {`${sum} (${sum <= 148 ? 'Lo' : sum <= 151 ? 'Mid' : 'Hi'})`}
                       </td>
                       <td className="px-4 py-2.5">
                         <OriginBadge origin={d.origin} />
