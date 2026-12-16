@@ -1,26 +1,20 @@
 export type Colour = 'red' | 'green' | 'blue';
-export type Prediction = Colour | 'big' | 'small';
 export type SignalStatus = 'pending' | 'won' | 'lost' | 'void';
 export type LogLevel = 'info' | 'warn' | 'error' | 'debug';
 export type LogSource = 'collector' | 'analyzer' | 'signal-engine' | 'discord' | 'web';
-export type DataSource = 'demo' | 'live';
-export type DrawOrigin = 'demo' | 'imported' | 'live';
+export type DrawOrigin = 'imported' | 'live';
 
 export interface Draw {
   id: string;
   period_id: string;
   game_type: string;
   draw_time: string | null;
-  number: number | null;
-  colour: string | null;
-  is_big: boolean | null;
-  source: DataSource;
+  balls: number[];
+  red_count: number;
+  green_count: number;
+  blue_count: number;
+  total: number;
   origin: DrawOrigin;
-  balls: number[] | null;
-  red_count: number | null;
-  green_count: number | null;
-  blue_count: number | null;
-  total: number | null;
   import_job_id: string | null;
   conflict_note: string | null;
   source_url: string | null;
@@ -85,7 +79,6 @@ export interface Strategy {
   name: string;
   description: string | null;
   enabled: boolean;
-  is_demo: boolean;
   created_at: string;
 }
 
@@ -93,23 +86,13 @@ export interface Signal {
   id: string;
   strategy_id: string | null;
   period_id: string;
-  prediction: Prediction;
+  prediction: string;
   confidence: number;
   status: SignalStatus;
-  is_demo: boolean;
+  metadata?: Record<string, unknown>;
   created_at: string;
+  resolved_at?: string | null;
   strategy?: { name: string } | null;
-}
-
-export interface StrategyStat {
-  id: string;
-  strategy_id: string;
-  window_name: '7d' | '30d' | 'all';
-  total_signals: number;
-  wins: number;
-  losses: number;
-  win_rate: number;
-  updated_at: string;
 }
 
 export interface NotificationSettings {
