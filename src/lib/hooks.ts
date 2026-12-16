@@ -1,25 +1,25 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
   STORE_EVENT,
-  getStoredBotStatus,
-  getStoredCheckpoint,
-  getStoredConflicts,
-  getStoredDraws,
-  getStoredImportJobs,
-  getStoredLogs,
-  getStoredNotificationSettings,
-  getStoredSignals,
-  getStoredSyncRuns,
+  fetchBotStatus,
+  fetchCheckpoint,
+  fetchConflicts,
+  fetchDiscordSettings,
+  fetchDraws,
+  fetchImportJobs,
+  fetchLogs,
+  fetchSignals,
+  fetchSyncRuns,
   syncKurosoftLive,
-} from './localStore';
-import { STRATEGIES_5 } from './strategiesEngine';
+  type DiscordStatusResponse,
+} from './db';
+import { STRATEGIES } from './strategiesEngine';
 import type {
   BotStatus,
   CollectionCheckpoint,
   Draw,
   DrawConflict,
   ImportJob,
-  NotificationSettings,
   Signal,
   Strategy,
   SyncRun,
@@ -58,7 +58,7 @@ function notifySyncListeners() {
   syncState.listeners.forEach((fn) => fn());
 }
 
-async function runSync(limit = 30): Promise<KurosoftSyncResult | null> {
+async function runSync(limit = 50): Promise<KurosoftSyncResult | null> {
   if (syncState.syncing) return null;
   syncState.syncing = true;
   notifySyncListeners();
@@ -71,7 +71,7 @@ async function runSync(limit = 30): Promise<KurosoftSyncResult | null> {
   return body;
 }
 
-export function useKurosoftAutoSync(intervalMs = 10000) {
+export function useKurosoftAutoSync(intervalMs = 15000) {
   const [, setTick] = useState(0);
 
   useEffect(() => {
@@ -82,7 +82,7 @@ export function useKurosoftAutoSync(intervalMs = 10000) {
     if (syncState.refCount === 1) {
       runSync(50);
       syncState.timer = setInterval(() => {
-        runSync(30);
+        runSync(50);
       }, intervalMs);
     }
 
@@ -96,7 +96,7 @@ export function useKurosoftAutoSync(intervalMs = 10000) {
     };
   }, [intervalMs]);
 
-  const syncNow = useCallback((limit = 30) => runSync(limit), []);
+  const syncNow = useCallback((limit = 50) => runSync(limit), []);
 
   return {
     syncing: syncState.syncing,
@@ -106,85 +106,88 @@ export function useKurosoftAutoSync(intervalMs = 10000) {
   };
 }
 
-function useStoreSubscription(reloadFn: () => void) {
+function useAsyncStore<T>(fetcher: () => Promise<T>, initialValue: T) {
+  const [data, setData] = useState<T>(initialValue);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetcher();
+      setData(res);
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [fetcher]);
+
   useEffect(() => {
-    reloadFn();
-    window.addEventListener(STORE_EVENT, reloadFn);
-    return () => window.removeEventListener(STORE_EVENT, reloadFn);
-  }, [reloadFn]);
+    load();
+    const onUpdate = () => {
+      load();
+    };
+    window.addEventListener(STORE_EVENT, onUpdate);
+    return () => window.removeEventListener(STORE_EVENT, onUpdate);
+  }, [load]);
+
+  return { data, loading, error, reload: load };
 }
 
 export function useDraws(limit = 500) {
-  const [draws, setDraws] = useState<Draw[]>(() => getStoredDraws(limit));
-  const load = useCallback(() => setDraws(getStoredDraws(limit)), [limit]);
-  useStoreSubscription(load);
-  return { draws, loading: false, error: null as string | null, reload: load };
+  const fetcher = useCallback(() => fetchDraws(limit), [limit]);
+  const { data, loading, error, reload } = useAsyncStore<Draw[]>(fetcher, []);
+  return { draws: data, loading, error, reload };
 }
 
 export function useSignals() {
-  const [signals, setSignals] = useState<Signal[]>(() => getStoredSignals());
-  const load = useCallback(() => setSignals(getStoredSignals()), []);
-  useStoreSubscription(load);
-  return { signals, loading: false, reload: load };
+  const { data, loading, reload } = useAsyncStore<Signal[]>(fetchSignals, []);
+  return { signals: data, loading, reload };
 }
 
 export function useStrategies() {
-  const strategies: Strategy[] = STRATEGIES_5.map((s) => ({
+  const strategies: Strategy[] = STRATEGIES.map((s) => ({
     id: s.key,
     name: `${s.game}: ${s.name}`,
     description: s.ruleSummary,
     enabled: true,
-    is_demo: false,
     created_at: '',
   }));
   return { strategies, loading: false };
 }
 
 export function useNotificationSettings() {
-  const [settings, setSettings] = useState<NotificationSettings>(() => getStoredNotificationSettings());
-  const load = useCallback(() => setSettings(getStoredNotificationSettings()), []);
-  useStoreSubscription(load);
-  return { settings, loading: false, reload: load };
+  const { data, loading, reload } = useAsyncStore<DiscordStatusResponse | null>(fetchDiscordSettings, null);
+  return { settings: data, loading, reload };
 }
 
 export function useBotStatus() {
-  const [status, setStatus] = useState<BotStatus>(() => getStoredBotStatus());
-  const load = useCallback(() => setStatus(getStoredBotStatus()), []);
-  useStoreSubscription(load);
-  return { status, loading: false };
+  const { data, loading, reload } = useAsyncStore<BotStatus | null>(fetchBotStatus, null);
+  return { status: data, loading, reload };
 }
 
 export function useImportJobs() {
-  const [jobs, setJobs] = useState<ImportJob[]>(() => getStoredImportJobs());
-  const load = useCallback(() => setJobs(getStoredImportJobs()), []);
-  useStoreSubscription(load);
-  return { jobs, loading: false, reload: load };
+  const { data, loading, reload } = useAsyncStore<ImportJob[]>(fetchImportJobs, []);
+  return { jobs: data, loading, reload };
 }
 
 export function useSyncRuns() {
-  const [runs, setRuns] = useState<SyncRun[]>(() => getStoredSyncRuns());
-  const load = useCallback(() => setRuns(getStoredSyncRuns()), []);
-  useStoreSubscription(load);
-  return { runs, loading: false, reload: load };
+  const { data, loading, reload } = useAsyncStore<SyncRun[]>(fetchSyncRuns, []);
+  return { runs: data, loading, reload };
 }
 
 export function useCheckpoint() {
-  const [checkpoint, setCheckpoint] = useState<CollectionCheckpoint | null>(() => getStoredCheckpoint());
-  const load = useCallback(() => setCheckpoint(getStoredCheckpoint()), []);
-  useStoreSubscription(load);
-  return { checkpoint, loading: false, reload: load };
+  const { data, loading, reload } = useAsyncStore<CollectionCheckpoint | null>(fetchCheckpoint, null);
+  return { checkpoint: data, loading, reload };
 }
 
 export function useConflicts() {
-  const [conflicts, setConflicts] = useState<DrawConflict[]>(() => getStoredConflicts());
-  const load = useCallback(() => setConflicts(getStoredConflicts()), []);
-  useStoreSubscription(load);
-  return { conflicts, loading: false, reload: load };
+  const { data, loading, reload } = useAsyncStore<DrawConflict[]>(fetchConflicts, []);
+  return { conflicts: data, loading, reload };
 }
 
 export function useSystemLogs() {
-  const [logs, setLogs] = useState<SystemLog[]>(() => getStoredLogs());
-  const load = useCallback(() => setLogs(getStoredLogs()), []);
-  useStoreSubscription(load);
-  return { logs, loading: false, reload: load };
+  const { data, loading, reload } = useAsyncStore<SystemLog[]>(fetchLogs, []);
+  return { logs: data, loading, reload };
 }
