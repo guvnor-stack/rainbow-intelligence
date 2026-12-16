@@ -24,7 +24,7 @@ export default function SystemPage() {
 
   return (
     <div>
-      <PageHeader title="Bot & System Logs" subtitle="KuroSoft 10s collector status and platform event log" />
+      <PageHeader title="Bot & System Logs" subtitle="Supabase collector status and platform event log" />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatCard
@@ -37,19 +37,19 @@ export default function SystemPage() {
                     ? 'animate-pulse bg-emerald-500'
                     : bot?.status === 'error'
                       ? 'bg-red-500'
-                      : 'bg-emerald-500'
+                      : 'bg-amber-400'
                 }`}
               />
               {bot?.status ?? 'online'}
             </span>
           }
-          sub="KuroSoft 10s Direct Sync"
+          sub="Supabase Edge Sync"
         />
         <StatCard
           label="Last heartbeat"
           value={heartbeatAge === null ? 'Just now' : `${heartbeatAge}s ago`}
         />
-        <StatCard label="Version" value={bot?.version ?? 'kurosoft-browser-10s'} />
+        <StatCard label="Version" value={bot?.version ?? 'kurosoft-sync-2.0'} />
         <StatCard label="Log lines" value={logs.length} sub="Recent buffer" />
       </div>
 
@@ -62,16 +62,15 @@ export default function SystemPage() {
             <div className="flex items-start gap-2.5 rounded-xl border border-ink-700/60 bg-ink-850 p-3">
               <Server className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
               <div>
-                <p className="font-medium text-slate-200">KuroSoft Direct Collector (10s Poll)</p>
+                <p className="font-medium text-slate-200">Supabase PostgreSQL &amp; Edge Functions</p>
                 <p className="mt-0.5 leading-relaxed text-slate-400">
-                  Runs directly in your browser + `/api/49ja-draws`, polling KuroSoft every 10 seconds
-                  with no Supabase account required.
+                  Draws, signals, and sync logs are saved permanently in Supabase PostgreSQL so all users share verified history.
                 </p>
               </div>
             </div>
             <div className="rounded-xl border border-ink-700/60 bg-ink-850 p-3">
               <p className="font-medium text-slate-200">Notes</p>
-              <p className="mt-0.5 text-slate-400">{bot?.notes ?? 'KuroSoft 10-second live sync active.'}</p>
+              <p className="mt-0.5 text-slate-400">{bot?.notes ?? 'Supabase live persistence active.'}</p>
             </div>
           </div>
         </div>
