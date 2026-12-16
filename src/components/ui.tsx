@@ -1,16 +1,12 @@
 import type { ReactNode } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import type { Draw, Colour } from '@/lib/types';
-import { COLOUR_HEX, drawWinColour, drawNumber } from '@/lib/analytics';
+import { COLOUR_HEX, drawWinColour } from '@/lib/analytics';
 
 export function DrawBalls({ draw, size = 'md' }: { draw: Draw; size?: 'sm' | 'md' }) {
   const cls = size === 'sm' ? 'h-5 w-5 text-[9px]' : 'h-7 w-7 text-[11px]';
   if (!draw.balls || draw.balls.length === 0) {
-    return draw.number !== null ? (
-      <NumberBall n={draw.number} small={size === 'sm'} />
-    ) : (
-      <span className="text-slate-600">—</span>
-    );
+    return <span className="text-slate-600">—</span>;
   }
   return (
     <span className="inline-flex gap-1">
@@ -85,30 +81,12 @@ export function DrawColourPill({ draw }: { draw: Draw }) {
   );
 }
 
-export function DrawTotal({ draw }: { draw: Draw }) {
-  const n = drawNumber(draw);
-  return n !== null ? <NumberBall n={n} small /> : <span className="text-slate-600">—</span>;
-}
-
 export function ColourDot({ colour, className = 'h-3 w-3' }: { colour: string; className?: string }) {
   return (
     <span
       className={`inline-block rounded-full ${className}`}
       style={{ backgroundColor: COLOUR_HEX[colour] ?? '#64748b' }}
     />
-  );
-}
-
-export function NumberBall({ n, small = false }: { n: number; small?: boolean }) {
-  return (
-    <span
-      className={`inline-flex items-center justify-center rounded-full font-mono font-semibold ${
-        small ? 'h-6 w-6 text-[11px]' : 'h-8 w-8 text-sm'
-      } text-white`}
-      style={{ background: 'linear-gradient(135deg, #243252, #121a2b)', border: '1px solid #3b4d75' }}
-    >
-      {n}
-    </span>
   );
 }
 
