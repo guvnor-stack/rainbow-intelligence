@@ -15,9 +15,11 @@ import {
   Menu,
   Upload,
   Radio,
+  AlertTriangle,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useKurosoftAutoSync } from '@/lib/hooks';
+import { isSupabaseConfigured } from '@/lib/supabase';
 
 const NAV = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
@@ -29,7 +31,7 @@ const NAV = [
   { to: '/streaks', label: 'Streak Monitor', icon: Flame },
   { to: '/signals', label: 'Signal Generation', icon: Zap },
   { to: '/verification', label: 'Verification', icon: BadgeCheck },
-  { to: '/strategies', label: '5 Strategies & Staking', icon: LineChart },
+  { to: '/strategies', label: 'Strategies & Staking', icon: LineChart },
   { to: '/discord', label: 'Notifications', icon: Bell },
   { to: '/system', label: 'Bot & Logs', icon: Terminal },
 ];
@@ -75,9 +77,9 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         ))}
       </nav>
       <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3">
-        <p className="text-[11px] font-semibold text-emerald-400">Live KuroSoft Feed</p>
+        <p className="text-[11px] font-semibold text-emerald-400">Supabase Persistence Active</p>
         <p className="mt-1 text-[11px] leading-relaxed text-emerald-300/75">
-          Auto-extracting verified draws every 10 seconds. Analytics &amp; staking plans only.
+          Verified draws save permanently in PostgreSQL. Analytics &amp; staking plans only.
         </p>
       </div>
     </div>
@@ -87,7 +89,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 export default function AppShell({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
-  const { syncing, lastResult, lastSyncAt } = useKurosoftAutoSync(10000);
+  const { syncing, lastResult, lastSyncAt } = useKurosoftAutoSync(15000);
 
   const active = NAV.find(
     (n) => (n.end ? location.pathname === n.to : location.pathname.startsWith(n.to))
@@ -129,8 +131,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
             {syncing
               ? 'Syncing...'
               : lastResult?.ok === false
-                ? 'Sync retrying (10s)'
-                : `10s Live${
+                ? 'Sync retrying (15s)'
+                : `15s Live${
                     lastSyncAt
                       ? ` · ${lastSyncAt.toLocaleTimeString([], {
                           hour: '2-digit',
@@ -144,7 +146,18 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main className="px-4 pb-28 pt-5 lg:pb-10 lg:pl-[17.5rem] lg:pr-6">{children}</main>
+      <main className="px-4 pb-28 pt-5 lg:pb-10 lg:pl-[17.5rem] lg:pr-6">
+        {!isSupabaseConfigured && (
+          <div className="mb-4 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-300">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              Supabase is not connected yet. Add <b>VITE_SUPABASE_URL</b> and{' '}
+              <b>VITE_SUPABASE_ANON_KEY</b> in Bolt Hosting environment variables to save draws permanently.
+            </span>
+          </div>
+        )}
+        {children}
+      </main>
 
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-ink-700/60 bg-ink-900/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden">
         <div className="flex items-stretch justify-around">
