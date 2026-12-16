@@ -1,61 +1,39 @@
 import { useState } from 'react';
 import { CheckCircle2, RefreshCw, XCircle } from 'lucide-react';
 import { useDraws, useSignals } from '@/lib/hooks';
-import { addSystemLog, updateSignalStatus } from '@/lib/localStore';
-import { colourTallies, drawWinColour, signalAccuracy } from '@/lib/analytics';
-import type { Draw } from '@/lib/types';
+import { addSystemLog, resolveSignal } from '@/lib/db';
+import { drawWinColour, signalAccuracy } from '@/lib/analytics';
+import type { Draw, Signal } from '@/lib/types';
 import { EmptyState, LiveBadge, PageHeader, StatCard } from '@/components/ui';
 
-function evaluateSignalOutcome(prediction: string, draw: Draw): 'won' | 'lost' | null {
+function evaluateSignalOutcome(sig: Signal, draw: Draw): 'won' | 'lost' | null {
   const balls = Array.isArray(draw.balls) ? draw.balls.map(Number) : [];
   if (balls.length !== 6) return null;
 
-  const sum = draw.total ?? balls.reduce((a, b) => a + b, 0);
-  const cc =
-    draw.red_count !== null && draw.green_count !== null && draw.blue_count !== null
-      ? { red: draw.red_count, green: draw.green_count, blue: draw.blue_count }
-      : colourTallies(balls);
+  const meta = sig.metadata ?? {};
+  const market = String(meta.market ?? '');
   const winCol = drawWinColour(draw).toLowerCase();
-  const p = prediction.trim();
 
-  const bzMatch = p.match(/#(\d{1,2})\s+NOT\s+drawn/i);
-  if (bzMatch) {
-    const num = parseInt(bzMatch[1], 10);
-    return !balls.includes(num) ? 'won' : 'lost';
+  if (market === 'colour_win') return winCol === meta.colour ? 'won' : 'lost';
+  if (market === 'rainbow_2plus') {
+    const cnt = meta.colour === 'red' ? draw.red_count : meta.colour === 'green' ? draw.green_count : draw.blue_count;
+    return cnt >= 2 ? 'won' : 'lost';
+  }
+  if (market === 'hilo') {
+    const side = draw.total >= 152 ? 'Hi' : draw.total <= 148 ? 'Lo' : 'Mid';
+    return side === meta.side ? 'won' : 'lost';
+  }
+  if (market === 'exclude_balls' && Array.isArray(meta.balls)) {
+    const target = meta.balls.map(Number);
+    return target.every((b) => !balls.includes(b)) ? 'won' : 'lost';
+  }
+  if (market === 'hit_any_ball' && Array.isArray(meta.balls)) {
+    const target = meta.balls.map(Number);
+    return target.some((b) => balls.includes(b)) ? 'won' : 'lost';
   }
 
-  const rbMatch = p.match(/Rainbow\s+2\+\s+(RED|BLUE|GREEN)/i);
-  if (rbMatch) {
-    const col = rbMatch[1].toLowerCase() as 'red' | 'blue' | 'green';
-    return cc[col] >= 2 ? 'won' : 'lost';
-  }
-
-  const hiloMatch = p.match(/HILO:\s+(HI|LO)/i);
-  if (hiloMatch) {
-    const side = hiloMatch[1].toUpperCase();
-    return side === 'HI' ? (sum >= 152 ? 'won' : 'lost') : sum <= 148 ? 'won' : 'lost';
-  }
-
-  const tcMatch = p.match(/Total Colour:\s+(RED|BLUE|GREEN)\s*\+\s*(RED|BLUE|GREEN)/i);
-  if (tcMatch) {
-    const c1 = tcMatch[1].toLowerCase();
-    const c2 = tcMatch[2].toLowerCase();
-    return winCol === c1 || winCol === c2 ? 'won' : 'lost';
-  }
-
-  const b49Match = p.match(/Bet49.*\[([\d,\s]+)\]/i);
-  if (b49Match) {
-    const picks = b49Match[1]
-      .split(',')
-      .map((s) => parseInt(s.trim(), 10))
-      .filter((n) => !isNaN(n));
-    return balls.some((b) => picks.includes(b)) ? 'won' : 'lost';
-  }
-
-  const low = p.toLowerCase();
+  const low = sig.prediction.trim().toLowerCase();
   if (low === 'red' || low === 'green' || low === 'blue') return winCol === low ? 'won' : 'lost';
-  if (low === 'big') return sum >= 152 ? 'won' : 'lost';
-  if (low === 'small') return sum <= 148 ? 'won' : 'lost';
   return null;
 }
 
@@ -66,12 +44,12 @@ export default function SignalVerification() {
 
   const accuracy = signalAccuracy(signals);
 
-  function resolve(id: string, status: 'won' | 'lost') {
-    updateSignalStatus(id, status);
-    reload();
+  async function resolve(id: string, status: 'won' | 'lost') {
+    await resolveSignal(id, status);
+    await reload();
   }
 
-  function autoVerifyAll() {
+  async function autoVerifyAll() {
     const drawMap = new Map<string, Draw>();
     for (const d of draws) drawMap.set(String(d.period_id), d);
 
@@ -79,16 +57,16 @@ export default function SignalVerification() {
     for (const s of signals.filter((x) => x.status === 'pending')) {
       const matched = drawMap.get(String(s.period_id));
       if (!matched) continue;
-      const outcome = evaluateSignalOutcome(String(s.prediction), matched);
+      const outcome = evaluateSignalOutcome(s, matched);
       if (!outcome) continue;
-      updateSignalStatus(s.id, outcome);
+      await resolveSignal(s.id, outcome);
       updated += 1;
     }
 
     if (updated > 0) {
-      addSystemLog('info', 'analyzer', `Auto-verified ${updated} pending signal(s) against live draws.`);
+      await addSystemLog('info', 'analyzer', `Auto-verified ${updated} pending signal(s) against live draws.`);
     }
-    reload();
+    await reload();
     setAutoMsg(
       updated > 0
         ? `Auto-verified ${updated} signal(s) against live draws.`
@@ -103,7 +81,7 @@ export default function SignalVerification() {
     <div>
       <PageHeader
         title="Signal Verification"
-        subtitle="Verified win/loss records against live KuroSoft outcomes"
+        subtitle="Verified win/loss records stored in Supabase"
         right={
           <div className="flex items-center gap-2">
             <LiveBadge label="Verified Records" />
