@@ -22,17 +22,45 @@ export async function extractRows(file: File, kind: FileKind): Promise<ExtractRe
   return await extractPdf(file);
 }
 
+// Quote-aware CSV line parser (handles "4,11,22,31,40,48" inside a single cell)
+function splitCsvLine(line: string, delimiter: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
 function extractCsv(text: string): ExtractResult {
   const warnings: string[] = [];
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  // Strip UTF-8 BOM if present (common in Excel/Windows CSV exports)
+  const cleanText = text.replace(/^\uFEFF/, '');
+  const lines = cleanText.split(/\r?\n/).filter((l) => l.trim().length > 0);
   if (lines.length === 0) return { rows: [], warnings: ['File is empty'] };
 
   const delimiter = lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',';
-  const headers = lines[0].split(delimiter).map((h) => h.trim().replace(/^"|"$/g, ''));
+  const headers = splitCsvLine(lines[0], delimiter).map((h) => h.replace(/^\uFEFF/, '').trim());
   const rows: Record<string, unknown>[] = [];
 
   for (let i = 1; i < lines.length; i++) {
-    const cells = lines[i].split(delimiter).map((c) => c.trim().replace(/^"|"$/g, ''));
+    const cells = splitCsvLine(lines[i], delimiter);
     const row: Record<string, unknown> = {};
     headers.forEach((h, idx) => {
       row[h] = cells[idx] ?? '';
@@ -82,7 +110,7 @@ function findSixBalls(text: string): number[] | null {
 
 async function extractPdf(file: File): Promise<ExtractResult> {
   const pdfjs = await import('pdfjs-dist');
-  const ver = (pdfjs as { version?: string }).version || '6.5.438';
+  const ver = (pdfjs as { version?: string }).version || '4.10.38';
   pdfjs.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${ver}/build/pdf.worker.min.mjs`;
 
   const buf = await file.arrayBuffer();
