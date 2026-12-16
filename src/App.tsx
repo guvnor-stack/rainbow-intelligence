@@ -41,6 +41,12 @@ type ViewId =
 const SESSIONS_STORAGE_KEY = '49ja_sessions_v1';
 const ALERTS_STORAGE_KEY = '49ja_alerts_v1';
 
+// Read Supabase credentials already stored in Vercel Environment Variables
+const envObj = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+const SUPABASE_URL = (envObj.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+const SUPABASE_KEY = (envObj.VITE_SUPABASE_ANON_KEY || '').trim();
+const HAS_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_KEY);
+
 const HUBS: { id: HubId; label: string; views: { id: ViewId; label: string }[] }[] = [
   {
     id: 'play',
@@ -89,6 +95,75 @@ async function tryFetchJson(url: string, options?: RequestInit) {
   }
 }
 
+async function fetchDrawsFromSupabase(maxRows = 5000): Promise<DrawRecord[]> {
+  if (!HAS_SUPABASE) return [];
+  const collected: DrawRecord[] = [];
+  const pageSize = 1000;
+
+  for (let offset = 0; offset < maxRows; offset += pageSize) {
+    const url = `${SUPABASE_URL}/rest/v1/draws?select=period_id,draw_time,balls,origin&order=created_at.desc&limit=${pageSize}&offset=${offset}`;
+    const res = await fetch(url, {
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${SUPABASE_KEY}`,
+      },
+    });
+    if (!res.ok) break;
+    const rows = (await res.json()) as Array<{
+      period_id: string;
+      draw_time: string | null;
+      balls: number[];
+      origin?: string;
+    }>;
+    if (!Array.isArray(rows) || rows.length === 0) break;
+
+    for (const r of rows) {
+      const origin: DrawRecord['origin'] = r.origin === 'imported' ? 'csv' : 'live';
+      const check = normalizeAndValidateDraw(r.period_id, r.balls || [], r.draw_time || null, origin);
+      if (check.ok) collected.push(check.draw);
+    }
+    if (rows.length < pageSize) break;
+  }
+
+  return collected.sort((a, b) => Number(b.drawId) - Number(a.drawId));
+}
+
+async function saveDrawsToSupabase(incoming: DrawRecord[]): Promise<void> {
+  if (!HAS_SUPABASE || incoming.length === 0) return;
+  const nowIso = new Date().toISOString();
+
+  for (let i = 0; i < incoming.length; i += 300) {
+    const chunk = incoming.slice(i, i + 300).map((d) => ({
+      period_id: d.drawId,
+      game_type: '49ja',
+      draw_time: d.timestamp,
+      balls: d.balls,
+      red_count: d.redCount,
+      green_count: d.greenCount,
+      blue_count: d.blueCount,
+      total: d.sum,
+      origin: d.origin === 'live' ? 'live' : 'imported',
+      verified: true,
+      verified_at: nowIso,
+    }));
+
+    try {
+      await fetch(`${SUPABASE_URL}/rest/v1/draws?on_conflict=period_id`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${SUPABASE_KEY}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=ignore-duplicates,return=minimal',
+        },
+        body: JSON.stringify(chunk),
+      });
+    } catch {
+      // Continue saving locally if Supabase is temporarily unreachable
+    }
+  }
+}
+
 export default function App() {
   const [draws, setDraws] = useState<DrawRecord[]>([]);
   const [cfg, setCfg] = useState<EngineConfig>(DEFAULT_ENGINE_CONFIG);
@@ -99,7 +174,7 @@ export default function App() {
   const [selectedStrategyId, setSelectedStrategyId] = useState(QUANT_STRATEGIES[0].id);
 
   const [syncing, setSyncing] = useState(false);
-  const [syncNote, setSyncNote] = useState<string>('Ready');
+  const [syncNote, setSyncNote] = useState<string>('Loading saved draws...');
   const [sessions, setSessions] = useState<DaySessionRecord[]>([]);
   const [alertCfg, setAlertCfg] = useState<AlertConfig>({
     webhookUrl: '',
@@ -109,7 +184,6 @@ export default function App() {
     alertOnThreat100k: true,
   });
 
-  // Load saved Draws (IndexedDB), Day Sessions & Discord Alerts (localStorage), plus optional Express API
   useEffect(() => {
     (async () => {
       const savedSess = localStorage.getItem(SESSIONS_STORAGE_KEY);
@@ -126,26 +200,35 @@ export default function App() {
         } catch {}
       }
 
+      // 1. Load browser cache immediately
       const idbBackup = await loadDrawsFromIndexedDb();
-      if (idbBackup.length) {
+      let mergedMap = new Map(idbBackup.map((d) => [d.drawId, d]));
+      if (idbBackup.length > 0) {
         setDraws(idbBackup);
-        setSyncNote(`Loaded ${idbBackup.length.toLocaleString()} saved draws`);
+        setSyncNote(`Loaded ${idbBackup.length.toLocaleString()} cached draws`);
       }
 
+      // 2. Load your existing Supabase database draws (if connected in Vercel)
+      if (HAS_SUPABASE) {
+        const supaDraws = await fetchDrawsFromSupabase(5000);
+        if (supaDraws.length > 0) {
+          for (const d of supaDraws) mergedMap.set(d.drawId, d);
+          const merged = [...mergedMap.values()].sort((a, b) => Number(b.drawId) - Number(a.drawId));
+          setDraws(merged);
+          await saveDrawsToIndexedDb(merged);
+          setSyncNote(`Loaded ${merged.length.toLocaleString()} draws (Supabase + Cache)`);
+          return;
+        }
+      }
+
+      // 3. Optional local Express fallback
       const dData = await tryFetchJson('/api/draws');
       if (dData?.draws?.length) {
         setDraws(dData.draws);
         await saveDrawsToIndexedDb(dData.draws);
-      }
-
-      const sData = await tryFetchJson('/api/sessions');
-      if (Array.isArray(sData?.sessions) && sData.sessions.length) {
-        setSessions(sData.sessions);
-      }
-
-      const aData = await tryFetchJson('/api/alerts');
-      if (aData?.alerts) {
-        setAlertCfg((prev) => ({ ...prev, ...aData.alerts }));
+        setSyncNote(`Loaded ${dData.draws.length.toLocaleString()} draws`);
+      } else if (idbBackup.length === 0) {
+        setSyncNote('Ready — tap Sync Live Draws or import CSV');
       }
     })();
   }, []);
@@ -181,39 +264,29 @@ export default function App() {
   async function handleSyncLive() {
     setSyncing(true);
     try {
-      // 1. Try optional local Express server first
-      const apiRes = await tryFetchJson('/api/sync?limit=200', { method: 'POST' });
-      if (apiRes?.ok && Array.isArray(apiRes.draws)) {
-        setDraws(apiRes.draws);
-        await saveDrawsToIndexedDb(apiRes.draws);
-        setSyncNote(`Synced +${apiRes.inserted} new (${apiRes.total.toLocaleString()} total)`);
-        await notifyDiscordIfEnabled(apiRes.draws);
-        return;
+      // Calls Vercel Serverless Proxy (/api/sync) -> fetches KuroSoft safely without CORS block
+      const apiRes = await tryFetchJson('/api/sync?limit=200', { method: 'GET' });
+      if (!apiRes?.ok || !Array.isArray(apiRes.draws)) {
+        throw new Error(apiRes?.error || 'Could not reach live feed');
       }
 
-      // 2. Vercel / Browser Direct Live Sync from KuroSoft
-      const direct = await fetch('https://kurosofthub.com/api/49ja-draws?limit=200', { cache: 'no-store' });
-      if (!direct.ok) throw new Error(`Feed HTTP ${direct.status}`);
-      const payload = await direct.json();
-
       const byId = new Map(draws.map((d) => [d.drawId, d]));
-      let added = 0;
-      for (const row of payload.draws || []) {
-        const rawBalls = Array.isArray(row.numbers)
-          ? row.numbers
-          : String(row.dr || '').split(',').map((x: string) => parseInt(x.trim(), 10));
-        const check = normalizeAndValidateDraw(row.id, rawBalls, row.timestamp || null, 'live');
-        if (check.ok && !byId.has(check.draw.drawId)) {
-          byId.set(check.draw.drawId, check.draw);
-          added++;
+      const newlyAdded: DrawRecord[] = [];
+
+      for (const row of apiRes.draws as DrawRecord[]) {
+        if (!byId.has(row.drawId)) {
+          byId.set(row.drawId, row);
+          newlyAdded.push(row);
         }
       }
 
       const merged = [...byId.values()].sort((a, b) => Number(b.drawId) - Number(a.drawId));
       setDraws(merged);
       await saveDrawsToIndexedDb(merged);
-      setSyncNote(`Synced +${added} new (${merged.length.toLocaleString()} total)`);
-      if (added > 0) await notifyDiscordIfEnabled(merged);
+      if (newlyAdded.length > 0) await saveDrawsToSupabase(newlyAdded);
+
+      setSyncNote(`Synced +${newlyAdded.length} new (${merged.length.toLocaleString()} total)`);
+      if (newlyAdded.length > 0) await notifyDiscordIfEnabled(merged);
     } catch (err) {
       setSyncNote(`Sync error: ${(err as Error).message}`);
     } finally {
@@ -223,44 +296,34 @@ export default function App() {
 
   async function handleImportDraws(incoming: DrawRecord[]) {
     const byId = new Map(draws.map((d) => [d.drawId, d]));
-    let insertedLocal = 0;
+    const newlyAdded: DrawRecord[] = [];
     for (const d of incoming) {
       if (!byId.has(d.drawId)) {
         byId.set(d.drawId, d);
-        insertedLocal++;
+        newlyAdded.push(d);
       }
     }
     const merged = [...byId.values()].sort((a, b) => Number(b.drawId) - Number(a.drawId));
     setDraws(merged);
     await saveDrawsToIndexedDb(merged);
+    if (newlyAdded.length > 0) await saveDrawsToSupabase(newlyAdded);
     setSyncNote(`Saved ${merged.length.toLocaleString()} draws`);
 
-    const apiOut = await tryFetchJson('/api/draws/import', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ draws: incoming }),
-    });
-    return apiOut ?? { inserted: insertedLocal, duplicates: incoming.length - insertedLocal, invalid: 0 };
+    return {
+      inserted: newlyAdded.length,
+      duplicates: incoming.length - newlyAdded.length,
+      invalid: 0,
+    };
   }
 
   async function handleSaveSessions(next: DaySessionRecord[]) {
     setSessions(next);
     localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(next));
-    await tryFetchJson('/api/sessions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessions: next }),
-    });
   }
 
   async function handleSaveAlerts(next: AlertConfig) {
     setAlertCfg(next);
     localStorage.setItem(ALERTS_STORAGE_KEY, JSON.stringify(next));
-    await tryFetchJson('/api/alerts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(next),
-    });
   }
 
   const oldestFirst = useMemo(() => [...draws].reverse(), [draws]);
