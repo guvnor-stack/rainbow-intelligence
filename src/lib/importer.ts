@@ -58,7 +58,7 @@ export function winningColour(t: { red: number; green: number; blue: number }): 
 }
 
 function isValidDrawId(id: string): boolean {
-  return /^\d{4,12}$/.test(id);
+  return /^\d{3,16}$/.test(id);
 }
 
 function buildParsed(drawId: string, balls: number[], drawTime: string | null): ParsedDraw | null {
@@ -97,34 +97,63 @@ function pick(obj: Record<string, unknown>, keys: string[]): unknown {
   return undefined;
 }
 
-const ID_KEYS = ['id', 'draw_id', 'draw id', 'drawid', 'draw', 'period', 'period_id', 'draw number', 'drawno'];
+const MULTI_BALL_SETS: string[][] = [
+  ['b1', 'b2', 'b3', 'b4', 'b5', 'b6'],
+  ['ball1', 'ball2', 'ball3', 'ball4', 'ball5', 'ball6'],
+  ['ball_1', 'ball_2', 'ball_3', 'ball_4', 'ball_5', 'ball_6'],
+  ['ball 1', 'ball 2', 'ball 3', 'ball 4', 'ball 5', 'ball 6'],
+  ['num1', 'num2', 'num3', 'num4', 'num5', 'num6'],
+  ['n1', 'n2', 'n3', 'n4', 'n5', 'n6'],
+  ['1', '2', '3', '4', '5', '6'],
+];
+
+function pickSplitBallColumns(lower: Record<string, unknown>): number[] | null {
+  for (const keys of MULTI_BALL_SETS) {
+    if (keys.every((k) => lower[k] !== undefined && lower[k] !== null && String(lower[k]).trim() !== '')) {
+      const nums = keys
+        .map((k) => parseInt(String(lower[k]).trim(), 10))
+        .filter((n) => Number.isFinite(n) && n >= 1 && n <= 49);
+      if (nums.length === BALLS_PER_DRAW) return nums;
+    }
+  }
+  return null;
+}
+
+const ID_KEYS = ['id', 'draw_id', 'draw id', 'drawid', 'draw', 'period', 'period_id', 'period id', 'draw number', 'drawno'];
 const BALL_KEYS = ['dr', 'balls', 'numbers', 'drawn', 'results', 'result', 'draw_numbers', 'six numbers'];
-const TIME_KEYS = ['timestamp', 'draw_time', 'date', 'datetime', 'draw_date', 'time', 'drawn_at'];
+const TIME_KEYS = ['timestamp', 'draw_time', 'draw time', 'date', 'datetime', 'draw_date', 'time', 'drawn_at'];
 
 function rowToParsed(row: Record<string, unknown>): { parsed: ParsedDraw | null; issues: string[] } {
   const lower: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(row)) lower[k.toLowerCase().trim()] = v;
+  for (const [k, v] of Object.entries(row)) {
+    lower[k.replace(/^\uFEFF/, '').toLowerCase().trim()] = v;
+  }
 
   const idRaw = pick(lower, ID_KEYS);
   const ballsRaw = pick(lower, BALL_KEYS);
+  const splitBalls = ballsRaw === undefined ? pickSplitBallColumns(lower) : null;
   const timeRaw = pick(lower, TIME_KEYS);
 
   const issues: string[] = [];
   if (idRaw === undefined) issues.push('Missing draw ID');
-  if (ballsRaw === undefined) issues.push('Missing drawn numbers');
+  if (ballsRaw === undefined && splitBalls === null) issues.push('Missing drawn numbers');
 
-  const id = idRaw === undefined ? '' : String(idRaw).trim();
-  const balls = ballsRaw === undefined ? [] : extractBalls(ballsRaw);
+  const id = idRaw === undefined ? '' : String(idRaw).trim().replace(/^#/, '');
+  const balls = splitBalls ?? (ballsRaw === undefined ? [] : extractBalls(ballsRaw));
+
   if (idRaw !== undefined && !isValidDrawId(id)) issues.push(`Unrecognised draw ID format: "${id}"`);
-  if (ballsRaw !== undefined && balls.length !== BALLS_PER_DRAW) {
+  if ((ballsRaw !== undefined || splitBalls !== null) && balls.length !== BALLS_PER_DRAW) {
     issues.push(`Expected 6 valid balls (1-49), got ${balls.length}`);
   }
 
   let drawTime: string | null = null;
   if (timeRaw !== undefined) {
-    const d = new Date(String(timeRaw));
-    drawTime = Number.isNaN(d.getTime()) ? null : d.toISOString();
-    if (drawTime === null) issues.push(`Unreadable timestamp: "${String(timeRaw)}"`);
+    const tStr = String(timeRaw).trim();
+    if (tStr && tStr !== '—' && tStr !== '-' && tStr.toLowerCase() !== 'null' && tStr.toLowerCase() !== 'n/a') {
+      const d = new Date(tStr);
+      drawTime = Number.isNaN(d.getTime()) ? null : d.toISOString();
+      if (drawTime === null) issues.push(`Unreadable timestamp: "${tStr}"`);
+    }
   }
 
   const parsed = issues.every((i) => !i.startsWith('Missing') && !i.startsWith('Expected') && !i.startsWith('Unrecognised'))
