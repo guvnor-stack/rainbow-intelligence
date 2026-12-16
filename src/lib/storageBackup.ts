@@ -23,7 +23,9 @@ export async function saveDrawsToIndexedDb(draws: DrawRecord[]): Promise<void> {
     const db = await openDb();
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
-    for (const d of draws.slice(0, 10000)) store.put(d);
+    for (const d of draws) {
+      store.put(d);
+    }
     await new Promise<void>((res, rej) => {
       tx.oncomplete = () => res();
       tx.onerror = () => rej(tx.error);
@@ -55,8 +57,12 @@ function splitCsvLine(line: string, delimiter: string): string[] {
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
     if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
-      else inQuotes = !inQuotes;
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
     } else if (ch === delimiter && !inQuotes) {
       out.push(cur.trim());
       cur = '';
@@ -91,7 +97,9 @@ export function parseCsvDraws(text: string): { valid: DrawRecord[]; invalidRows:
   for (let i = 1; i < lines.length; i++) {
     const cells = splitCsvLine(lines[i], delimiter);
     const map: Record<string, string> = {};
-    headers.forEach((h, idx) => { map[h] = cells[idx] ?? ''; });
+    headers.forEach((h, idx) => {
+      map[h] = cells[idx] ?? '';
+    });
 
     const idVal = idKeys.map((k) => map[k]).find((v) => v);
     let balls: number[] = [];
