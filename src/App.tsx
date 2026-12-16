@@ -41,9 +41,9 @@ type ViewId =
 const SESSIONS_STORAGE_KEY = '49ja_sessions_v1';
 const ALERTS_STORAGE_KEY = '49ja_alerts_v1';
 
-const envObj = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
-const SUPABASE_URL = (envObj.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
-const SUPABASE_KEY = (envObj.VITE_SUPABASE_ANON_KEY || '').trim();
+// Direct literal import.meta.env references (required by Vite on Vercel)
+const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+const SUPABASE_KEY = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 const HAS_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_KEY);
 
 const HUBS: { id: HubId; label: string; views: { id: ViewId; label: string }[] }[] = [
@@ -85,20 +85,19 @@ const HUBS: { id: HubId; label: string; views: { id: ViewId; label: string }[] }
 async function tryFetchJson(url: string, options?: RequestInit) {
   try {
     const res = await fetch(url, options);
-    if (!res.ok) return null;
+    if (!res.ok) return { __httpError: res.status };
     const ct = res.headers.get('content-type') || '';
-    if (!ct.includes('application/json')) return null;
+    if (!ct.includes('application/json')) return { __httpError: 'not-json' };
     return await res.json();
-  } catch {
-    return null;
+  } catch (e) {
+    return { __httpError: (e as Error).message };
   }
 }
 
-async function fetchDrawsFromSupabase(maxRows = 10000): Promise<DrawRecord[]> {
-  if (!HAS_SUPABASE) return [];
+async function fetchDrawsFromSupabase(maxRows = 10000): Promise<{ draws: DrawRecord[]; err?: string }> {
+  if (!HAS_SUPABASE) return { draws: [], err: 'Supabase env missing' };
   const byId = new Map<string, DrawRecord>();
 
-  // Always fetch newest live draws first so they never hide behind old CSV imports
   const liveRes = await tryFetchJson(
     `${SUPABASE_URL}/rest/v1/draws?select=period_id,draw_time,balls,origin&origin=eq.live&order=created_at.desc&limit=500`,
     { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
@@ -108,9 +107,10 @@ async function fetchDrawsFromSupabase(maxRows = 10000): Promise<DrawRecord[]> {
       const check = normalizeAndValidateDraw(r.period_id, r.balls || [], r.draw_time || null, 'live');
       if (check.ok) byId.set(check.draw.drawId, check.draw);
     }
+  } else if (liveRes?.__httpError) {
+    return { draws: [], err: `Supa HTTP ${liveRes.__httpError}` };
   }
 
-  // Load full saved history pages
   const pageSize = 1000;
   for (let offset = 0; offset < maxRows; offset += pageSize) {
     const rows = await tryFetchJson(
@@ -126,7 +126,7 @@ async function fetchDrawsFromSupabase(maxRows = 10000): Promise<DrawRecord[]> {
     if (rows.length < pageSize) break;
   }
 
-  return [...byId.values()].sort((a, b) => Number(b.drawId) - Number(a.drawId));
+  return { draws: [...byId.values()].sort((a, b) => Number(b.drawId) - Number(a.drawId)) };
 }
 
 async function saveDrawsToSupabase(incoming: DrawRecord[]): Promise<void> {
@@ -177,7 +177,7 @@ export default function App() {
 
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
-  const [syncNote, setSyncNote] = useState<string>('Starting 15s live sync...');
+  const [syncNote, setSyncNote] = useState<string>(HAS_SUPABASE ? 'Connecting Supabase + 15s Live...' : '15s Live (No Supabase Keys)...');
   const [lastSyncTime, setLastSyncTime] = useState<string>('');
 
   const [sessions, setSessions] = useState<DaySessionRecord[]>([]);
@@ -229,6 +229,7 @@ export default function App() {
       const byId = new Map(currentDraws.map((d) => [d.drawId, d]));
       let newlyAdded: DrawRecord[] = [];
       let syncedSource = '';
+      const diag: string[] = [];
 
       // 1. Try existing Supabase Edge Function (kurosoft-sync)
       if (HAS_SUPABASE) {
@@ -242,18 +243,20 @@ export default function App() {
         });
         if (edgeRes?.ok) {
           const fresh = await fetchDrawsFromSupabase(10000);
-          for (const d of fresh) {
+          for (const d of fresh.draws) {
             if (!byId.has(d.drawId)) newlyAdded.push(d);
             byId.set(d.drawId, d);
           }
           syncedSource = 'Supabase Live';
+        } else {
+          diag.push(`Edge:${edgeRes?.error || edgeRes?.__httpError || 'fail'}`);
         }
       }
 
-      // 2. Try Vercel Serverless Proxy (/api/sync) if Supabase Edge wasn't used
+      // 2. Try Vercel Serverless Proxy (/api/sync)
       if (!syncedSource) {
         const apiRes = await tryFetchJson('/api/sync?limit=200', { method: 'GET' });
-        if (apiRes?.ok && Array.isArray(apiRes.draws)) {
+        if (apiRes?.ok && Array.isArray(apiRes.draws) && apiRes.draws.length > 0) {
           for (const row of apiRes.draws as DrawRecord[]) {
             if (!byId.has(row.drawId)) {
               byId.set(row.drawId, row);
@@ -261,15 +264,20 @@ export default function App() {
             }
           }
           syncedSource = 'Vercel Feed';
+        } else {
+          diag.push(`VercelAPI:${apiRes?.error || apiRes?.__httpError || 'empty'}`);
         }
       }
 
       // 3. Fallback: Direct KuroSoft fetch
       if (!syncedSource) {
         const direct = await fetch('https://kurosofthub.com/api/49ja-draws?limit=200', { cache: 'no-store' });
-        if (!direct.ok) throw new Error(`Feed HTTP ${direct.status}`);
+        if (!direct.ok) throw new Error(`Feed HTTP ${direct.status} (${diag.join(', ')})`);
         const payload = await direct.json();
-        for (const row of payload.draws || []) {
+        const list = Array.isArray(payload.draws) ? payload.draws : [];
+        if (list.length === 0) throw new Error(`0 draws in feed (${diag.join(', ')})`);
+
+        for (const row of list) {
           const rawBalls = Array.isArray(row.numbers)
             ? row.numbers
             : String(row.dr || '').split(',').map((x: string) => parseInt(x.trim(), 10));
@@ -300,14 +308,13 @@ export default function App() {
         await notifyDiscordIfEnabled(merged, alertCfgRef.current);
       }
     } catch (err) {
-      setSyncNote(`Sync retrying (15s): ${(err as Error).message}`);
+      setSyncNote(`Sync issue: ${(err as Error).message}`);
     } finally {
       syncingRef.current = false;
       setSyncing(false);
     }
   }, [notifyDiscordIfEnabled]);
 
-  // Initial Load + Automatic 15-second Live Polling
   useEffect(() => {
     (async () => {
       const savedSess = localStorage.getItem(SESSIONS_STORAGE_KEY);
@@ -326,14 +333,17 @@ export default function App() {
       }
 
       if (HAS_SUPABASE) {
-        const supaDraws = await fetchDrawsFromSupabase(10000);
-        if (supaDraws.length > 0) {
+        const supa = await fetchDrawsFromSupabase(10000);
+        if (supa.draws.length > 0) {
           const map = new Map(idbBackup.map((d) => [d.drawId, d]));
-          for (const d of supaDraws) map.set(d.drawId, d);
+          for (const d of supa.draws) map.set(d.drawId, d);
           const merged = [...map.values()].sort((a, b) => Number(b.drawId) - Number(a.drawId));
           setDraws(merged);
           drawsRef.current = merged;
           await saveDrawsToIndexedDb(merged);
+          setSyncNote(`Loaded ${merged.length.toLocaleString()} draws from Supabase`);
+        } else if (supa.err) {
+          setSyncNote(`Supabase: ${supa.err}`);
         }
       }
 
