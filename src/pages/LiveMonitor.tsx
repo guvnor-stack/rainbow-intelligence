@@ -7,7 +7,7 @@ export default function LiveMonitor() {
   const { runs, reload: reloadRuns } = useSyncRuns();
   const { checkpoint, reload: reloadCp } = useCheckpoint();
   const { conflicts } = useConflicts();
-  const { syncing, lastResult, syncNow } = useKurosoftAutoSync(10000);
+  const { syncing, lastResult, syncNow } = useKurosoftAutoSync(15000);
 
   const imported = draws.filter((d) => d.origin === 'imported');
   const live = draws.filter((d) => d.origin === 'live');
@@ -24,11 +24,11 @@ export default function LiveMonitor() {
     <div>
       <PageHeader
         title="Live Monitor"
-        subtitle="Automatic 10-second extraction from the KuroSoft 49ja live feed"
+        subtitle="Automatic 15-second live draw sync stored permanently in Supabase"
         right={
           <button className="btn-primary" onClick={handleFullSync} disabled={syncing}>
             <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-            {syncing ? 'Syncing...' : 'Full Sync (500)'}
+            {syncing ? 'Syncing...' : 'Sync Now (500)'}
           </button>
         }
       />
@@ -47,11 +47,11 @@ export default function LiveMonitor() {
         <StatCard
           label="Checkpoint"
           value={checkpoint?.checkpoint_draw_id ?? '—'}
-          sub={checkpoint?.checkpoint_source ?? 'kurosoft-feed (10s)'}
+          sub={checkpoint?.checkpoint_source ?? 'kurosoft-feed'}
         />
         <StatCard
           label="Polling cadence"
-          value="10 sec"
+          value="15 sec"
           sub={lastRun ? `Last logged: ${new Date(lastRun.started_at).toLocaleTimeString()}` : 'Active'}
           accent="text-emerald-400"
         />
@@ -83,8 +83,8 @@ export default function LiveMonitor() {
           )}
           <span>
             {lastResult.ok
-              ? `10s poll ok — ${lastResult.inserted} new, ${lastResult.duplicates} duplicates skipped, ${lastResult.conflicts} conflicts, checkpoint ${lastResult.checkpointBefore ?? '∅'} → ${lastResult.checkpointAfter}.`
-              : `Sync failed: ${lastResult.error}. Retrying automatically in 10 seconds.`}
+              ? `Sync ok — ${lastResult.inserted} new, ${lastResult.duplicates} duplicates skipped, ${lastResult.conflicts ?? 0} conflicts, checkpoint ${lastResult.checkpointBefore ?? '∅'} → ${lastResult.checkpointAfter}.`
+              : `Sync failed: ${lastResult.error}. Retrying automatically in 15 seconds.`}
           </span>
         </div>
       )}
@@ -111,7 +111,7 @@ export default function LiveMonitor() {
             ))}
           </div>
           <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
-            All demo records are excluded. Only verified imported history and live KuroSoft draws are stored and analysed.
+            All verified imported history and live draws are stored permanently in Supabase PostgreSQL.
           </p>
         </div>
 
@@ -121,7 +121,7 @@ export default function LiveMonitor() {
           </h2>
           {runs.length === 0 ? (
             <p className="text-sm text-slate-500">
-              Sync events are logged whenever new draws arrive or on Full Sync.
+              Sync events are logged whenever new draws arrive via the Edge Function.
             </p>
           ) : (
             <div className="max-h-72 space-y-2 overflow-y-auto">
