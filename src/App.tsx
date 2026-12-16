@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { normalizeAndValidateDraw, type DrawRecord } from './lib/bet9jaDomain';
 import { QUANT_STRATEGIES } from './lib/strategiesCatalog';
@@ -41,7 +41,6 @@ type ViewId =
 const SESSIONS_STORAGE_KEY = '49ja_sessions_v1';
 const ALERTS_STORAGE_KEY = '49ja_alerts_v1';
 
-// Read Supabase credentials already stored in Vercel Environment Variables
 const envObj = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 const SUPABASE_URL = (envObj.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const SUPABASE_KEY = (envObj.VITE_SUPABASE_ANON_KEY || '').trim();
@@ -95,37 +94,39 @@ async function tryFetchJson(url: string, options?: RequestInit) {
   }
 }
 
-async function fetchDrawsFromSupabase(maxRows = 5000): Promise<DrawRecord[]> {
+async function fetchDrawsFromSupabase(maxRows = 10000): Promise<DrawRecord[]> {
   if (!HAS_SUPABASE) return [];
-  const collected: DrawRecord[] = [];
+  const byId = new Map<string, DrawRecord>();
+
+  // Always fetch newest live draws first so they never hide behind old CSV imports
+  const liveRes = await tryFetchJson(
+    `${SUPABASE_URL}/rest/v1/draws?select=period_id,draw_time,balls,origin&origin=eq.live&order=created_at.desc&limit=500`,
+    { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+  );
+  if (Array.isArray(liveRes)) {
+    for (const r of liveRes) {
+      const check = normalizeAndValidateDraw(r.period_id, r.balls || [], r.draw_time || null, 'live');
+      if (check.ok) byId.set(check.draw.drawId, check.draw);
+    }
+  }
+
+  // Load full saved history pages
   const pageSize = 1000;
-
   for (let offset = 0; offset < maxRows; offset += pageSize) {
-    const url = `${SUPABASE_URL}/rest/v1/draws?select=period_id,draw_time,balls,origin&order=created_at.desc&limit=${pageSize}&offset=${offset}`;
-    const res = await fetch(url, {
-      headers: {
-        apikey: SUPABASE_KEY,
-        Authorization: `Bearer ${SUPABASE_KEY}`,
-      },
-    });
-    if (!res.ok) break;
-    const rows = (await res.json()) as Array<{
-      period_id: string;
-      draw_time: string | null;
-      balls: number[];
-      origin?: string;
-    }>;
+    const rows = await tryFetchJson(
+      `${SUPABASE_URL}/rest/v1/draws?select=period_id,draw_time,balls,origin&order=created_at.desc&limit=${pageSize}&offset=${offset}`,
+      { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } }
+    );
     if (!Array.isArray(rows) || rows.length === 0) break;
-
     for (const r of rows) {
       const origin: DrawRecord['origin'] = r.origin === 'imported' ? 'csv' : 'live';
       const check = normalizeAndValidateDraw(r.period_id, r.balls || [], r.draw_time || null, origin);
-      if (check.ok) collected.push(check.draw);
+      if (check.ok && !byId.has(check.draw.drawId)) byId.set(check.draw.drawId, check.draw);
     }
     if (rows.length < pageSize) break;
   }
 
-  return collected.sort((a, b) => Number(b.drawId) - Number(a.drawId));
+  return [...byId.values()].sort((a, b) => Number(b.drawId) - Number(a.drawId));
 }
 
 async function saveDrawsToSupabase(incoming: DrawRecord[]): Promise<void> {
@@ -158,14 +159,15 @@ async function saveDrawsToSupabase(incoming: DrawRecord[]): Promise<void> {
         },
         body: JSON.stringify(chunk),
       });
-    } catch {
-      // Continue saving locally if Supabase is temporarily unreachable
-    }
+    } catch {}
   }
 }
 
 export default function App() {
   const [draws, setDraws] = useState<DrawRecord[]>([]);
+  const drawsRef = useRef<DrawRecord[]>([]);
+  drawsRef.current = draws;
+
   const [cfg, setCfg] = useState<EngineConfig>(DEFAULT_ENGINE_CONFIG);
   const [showAdvancedCfg, setShowAdvancedCfg] = useState(false);
 
@@ -174,7 +176,10 @@ export default function App() {
   const [selectedStrategyId, setSelectedStrategyId] = useState(QUANT_STRATEGIES[0].id);
 
   const [syncing, setSyncing] = useState(false);
-  const [syncNote, setSyncNote] = useState<string>('Loading saved draws...');
+  const syncingRef = useRef(false);
+  const [syncNote, setSyncNote] = useState<string>('Starting 15s live sync...');
+  const [lastSyncTime, setLastSyncTime] = useState<string>('');
+
   const [sessions, setSessions] = useState<DaySessionRecord[]>([]);
   const [alertCfg, setAlertCfg] = useState<AlertConfig>({
     webhookUrl: '',
@@ -184,57 +189,8 @@ export default function App() {
     alertOnThreat100k: true,
   });
 
-  useEffect(() => {
-    (async () => {
-      const savedSess = localStorage.getItem(SESSIONS_STORAGE_KEY);
-      if (savedSess) {
-        try {
-          setSessions(JSON.parse(savedSess));
-        } catch {}
-      }
-
-      const savedAlerts = localStorage.getItem(ALERTS_STORAGE_KEY);
-      if (savedAlerts) {
-        try {
-          setAlertCfg((prev) => ({ ...prev, ...JSON.parse(savedAlerts) }));
-        } catch {}
-      }
-
-      // 1. Load browser cache immediately
-      const idbBackup = await loadDrawsFromIndexedDb();
-      let mergedMap = new Map(idbBackup.map((d) => [d.drawId, d]));
-      if (idbBackup.length > 0) {
-        setDraws(idbBackup);
-        setSyncNote(`Loaded ${idbBackup.length.toLocaleString()} cached draws`);
-      }
-
-      // 2. Load your existing Supabase database draws (if connected in Vercel)
-      if (HAS_SUPABASE) {
-        const supaDraws = await fetchDrawsFromSupabase(5000);
-        if (supaDraws.length > 0) {
-          for (const d of supaDraws) mergedMap.set(d.drawId, d);
-          const merged = [...mergedMap.values()].sort((a, b) => Number(b.drawId) - Number(a.drawId));
-          setDraws(merged);
-          await saveDrawsToIndexedDb(merged);
-          setSyncNote(`Loaded ${merged.length.toLocaleString()} draws (Supabase + Cache)`);
-          return;
-        }
-      }
-
-      // 3. Optional local Express fallback
-      const dData = await tryFetchJson('/api/draws');
-      if (dData?.draws?.length) {
-        setDraws(dData.draws);
-        await saveDrawsToIndexedDb(dData.draws);
-        setSyncNote(`Loaded ${dData.draws.length.toLocaleString()} draws`);
-      } else if (idbBackup.length === 0) {
-        setSyncNote('Ready — tap Sync Live Draws or import CSV');
-      }
-    })();
-  }, []);
-
-  async function notifyDiscordIfEnabled(mergedDraws: DrawRecord[]) {
-    if (!alertCfg.enabled || !alertCfg.webhookUrl || !alertCfg.alertOnBetTrigger) return;
+  const notifyDiscordIfEnabled = useCallback(async (mergedDraws: DrawRecord[], currentAlerts: AlertConfig) => {
+    if (!currentAlerts.enabled || !currentAlerts.webhookUrl || !currentAlerts.alertOnBetTrigger) return;
     if (mergedDraws.length < 16) return;
 
     const chrono = [...mergedDraws].reverse();
@@ -245,7 +201,6 @@ export default function App() {
       const sig = st.evaluate(chrono, endIdx);
       if (sig.ready) activeLines.push(`• **${st.name}**: \`${sig.pickLabel}\` @ ${sig.effectiveOdds.toFixed(2)}`);
     }
-
     if (activeLines.length === 0) return;
 
     const nextDraw = /^\d+$/.test(mergedDraws[0].drawId) ? Number(mergedDraws[0].drawId) + 1 : 'NEXT';
@@ -253,46 +208,144 @@ export default function App() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        webhookUrl: alertCfg.webhookUrl,
+        webhookUrl: currentAlerts.webhookUrl,
         title: `⚡ Active 49ja Signals for Draw #${nextDraw}`,
         description: activeLines.join('\n'),
         color: 0x3b82f6,
       }),
     });
-  }
+  }, []);
 
-  async function handleSyncLive() {
+  const alertCfgRef = useRef(alertCfg);
+  alertCfgRef.current = alertCfg;
+
+  const handleSyncLive = useCallback(async () => {
+    if (syncingRef.current) return;
+    syncingRef.current = true;
     setSyncing(true);
+
     try {
-      // Calls Vercel Serverless Proxy (/api/sync) -> fetches KuroSoft safely without CORS block
-      const apiRes = await tryFetchJson('/api/sync?limit=200', { method: 'GET' });
-      if (!apiRes?.ok || !Array.isArray(apiRes.draws)) {
-        throw new Error(apiRes?.error || 'Could not reach live feed');
+      const currentDraws = drawsRef.current;
+      const byId = new Map(currentDraws.map((d) => [d.drawId, d]));
+      let newlyAdded: DrawRecord[] = [];
+      let syncedSource = '';
+
+      // 1. Try existing Supabase Edge Function (kurosoft-sync)
+      if (HAS_SUPABASE) {
+        const edgeRes = await tryFetchJson(`${SUPABASE_URL}/functions/v1/kurosoft-sync`, {
+          method: 'POST',
+          headers: {
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${SUPABASE_KEY}`,
+            'Content-Type': 'application/json',
+          },
+        });
+        if (edgeRes?.ok) {
+          const fresh = await fetchDrawsFromSupabase(10000);
+          for (const d of fresh) {
+            if (!byId.has(d.drawId)) newlyAdded.push(d);
+            byId.set(d.drawId, d);
+          }
+          syncedSource = 'Supabase Live';
+        }
       }
 
-      const byId = new Map(draws.map((d) => [d.drawId, d]));
-      const newlyAdded: DrawRecord[] = [];
-
-      for (const row of apiRes.draws as DrawRecord[]) {
-        if (!byId.has(row.drawId)) {
-          byId.set(row.drawId, row);
-          newlyAdded.push(row);
+      // 2. Try Vercel Serverless Proxy (/api/sync) if Supabase Edge wasn't used
+      if (!syncedSource) {
+        const apiRes = await tryFetchJson('/api/sync?limit=200', { method: 'GET' });
+        if (apiRes?.ok && Array.isArray(apiRes.draws)) {
+          for (const row of apiRes.draws as DrawRecord[]) {
+            if (!byId.has(row.drawId)) {
+              byId.set(row.drawId, row);
+              newlyAdded.push(row);
+            }
+          }
+          syncedSource = 'Vercel Feed';
         }
+      }
+
+      // 3. Fallback: Direct KuroSoft fetch
+      if (!syncedSource) {
+        const direct = await fetch('https://kurosofthub.com/api/49ja-draws?limit=200', { cache: 'no-store' });
+        if (!direct.ok) throw new Error(`Feed HTTP ${direct.status}`);
+        const payload = await direct.json();
+        for (const row of payload.draws || []) {
+          const rawBalls = Array.isArray(row.numbers)
+            ? row.numbers
+            : String(row.dr || '').split(',').map((x: string) => parseInt(x.trim(), 10));
+          const check = normalizeAndValidateDraw(row.id, rawBalls, row.timestamp || null, 'live');
+          if (check.ok && !byId.has(check.draw.drawId)) {
+            byId.set(check.draw.drawId, check.draw);
+            newlyAdded.push(check.draw);
+          }
+        }
+        syncedSource = 'Direct Feed';
       }
 
       const merged = [...byId.values()].sort((a, b) => Number(b.drawId) - Number(a.drawId));
       setDraws(merged);
       await saveDrawsToIndexedDb(merged);
-      if (newlyAdded.length > 0) await saveDrawsToSupabase(newlyAdded);
+      if (newlyAdded.length > 0 && syncedSource !== 'Supabase Live') {
+        await saveDrawsToSupabase(newlyAdded);
+      }
 
-      setSyncNote(`Synced +${newlyAdded.length} new (${merged.length.toLocaleString()} total)`);
-      if (newlyAdded.length > 0) await notifyDiscordIfEnabled(merged);
+      setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      setSyncNote(
+        newlyAdded.length > 0
+          ? `15s Live (${syncedSource}) · +${newlyAdded.length} new`
+          : `15s Live (${syncedSource}) · Up to date`
+      );
+
+      if (newlyAdded.length > 0) {
+        await notifyDiscordIfEnabled(merged, alertCfgRef.current);
+      }
     } catch (err) {
-      setSyncNote(`Sync error: ${(err as Error).message}`);
+      setSyncNote(`Sync retrying (15s): ${(err as Error).message}`);
     } finally {
+      syncingRef.current = false;
       setSyncing(false);
     }
-  }
+  }, [notifyDiscordIfEnabled]);
+
+  // Initial Load + Automatic 15-second Live Polling
+  useEffect(() => {
+    (async () => {
+      const savedSess = localStorage.getItem(SESSIONS_STORAGE_KEY);
+      if (savedSess) {
+        try { setSessions(JSON.parse(savedSess)); } catch {}
+      }
+      const savedAlerts = localStorage.getItem(ALERTS_STORAGE_KEY);
+      if (savedAlerts) {
+        try { setAlertCfg((prev) => ({ ...prev, ...JSON.parse(savedAlerts) })); } catch {}
+      }
+
+      const idbBackup = await loadDrawsFromIndexedDb();
+      if (idbBackup.length > 0) {
+        setDraws(idbBackup);
+        drawsRef.current = idbBackup;
+      }
+
+      if (HAS_SUPABASE) {
+        const supaDraws = await fetchDrawsFromSupabase(10000);
+        if (supaDraws.length > 0) {
+          const map = new Map(idbBackup.map((d) => [d.drawId, d]));
+          for (const d of supaDraws) map.set(d.drawId, d);
+          const merged = [...map.values()].sort((a, b) => Number(b.drawId) - Number(a.drawId));
+          setDraws(merged);
+          drawsRef.current = merged;
+          await saveDrawsToIndexedDb(merged);
+        }
+      }
+
+      await handleSyncLive();
+    })();
+
+    const timer = setInterval(() => {
+      handleSyncLive();
+    }, 15000);
+
+    return () => clearInterval(timer);
+  }, [handleSyncLive]);
 
   async function handleImportDraws(incoming: DrawRecord[]) {
     const byId = new Map(draws.map((d) => [d.drawId, d]));
@@ -352,7 +405,10 @@ export default function App() {
               </div>
               <div>
                 <h1 className="text-base font-bold tracking-tight text-white">Bet9ja 49ja Quantitative Terminal</h1>
-                <p className="text-[11px] text-slate-400 mono-num">{draws.length.toLocaleString()} draws · {syncNote}</p>
+                <p className="text-[11px] text-slate-400 mono-num flex items-center gap-1.5">
+                  <span className={`inline-block h-2 w-2 rounded-full ${syncing ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'}`} />
+                  {draws.length.toLocaleString()} draws · {syncNote}{lastSyncTime ? ` · ${lastSyncTime}` : ''}
+                </p>
               </div>
             </div>
 
@@ -414,7 +470,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 font-bold text-white transition disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                {syncing ? 'Syncing...' : 'Sync Live Draws'}
+                {syncing ? 'Syncing...' : 'Sync Now'}
               </button>
             </div>
           </div>
